@@ -1,13 +1,24 @@
 # Unitool
 
-Unitool is an internal Unicommerce web app for running Uniware skills from a chat. People sign in with Google, chat the way they would in claude.ai, and see only the skills their role allows. Two skills ship today:
+Unitool is an internal Unicommerce web app for running Uniware tools from a chat. People sign in with Google, chat the way they would in claude.ai, and see only the tools their role allows.
 
-| Skill | What it does | Reads from |
+A **tool** is one or more **skills** (playbooks) plus the **MCP servers** and connections they need. Three tools ship today:
+
+| Tool | Skills | What it does | Connections |
+|---|---|---|---|
+| **CR solutioning** | sonic | Classifies a Jira Client Request, asks for what is missing, and solutions it into a doc and a status comment | Jira, MySQL replicas, Uniware code |
+| **On-call debug** | debug-oncall, production-server-debug | Debugs a production issue from a Kapture ticket and drafts the reply or a Jira bug | Kapture, Unitrail logs, MySQL replicas, Uniware code |
+| **Info Lookup** (QnA), open to everyone | qna | Answers questions about Uniware features, processes, APIs, past tickets and decisions, with sources; read only | Knowledge base (incl. the Support Portal and API docs), Confluence, Jira |
+
+**Recommended models**, which admins can change under **Admin → Tools and models**:
+
+| Tool | Recommended | Why |
 |---|---|---|
-| **CR solutioning** (sonic) | Classifies a Jira Client Request, asks for what is missing, and solutions it into a doc and a status comment | Jira, MySQL replicas, Uniware code |
-| **On-call debug** | Debugs a production issue from a Kapture ticket and drafts the reply or a Jira bug | Kapture, Unitrail logs, MySQL replicas, Uniware code |
+| Info Lookup | Haiku 5.5 ($0.10 / $0.50 per M tokens) | Retrieval and summarising; the cheapest model answers well, at about 1/20 of Sonnet's price |
+| CR solutioning | Sonnet 5.5 ($2 / $10) | Code tracing, data checks and judgment across several sources. Opus 5.5 for the hardest CRs |
+| On-call debug | Sonnet 5.5 ($2 / $10) | Multi-source debugging: logs, replicas, code and tickets |
 
-Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claude-code) with the skill's playbook. The safety rules and access checks are enforced by the platform, not left to the model.
+Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claude-code) with the tool's skills as its playbook. The safety rules and access checks are enforced by the platform, not left to the model.
 
 ---
 
@@ -19,7 +30,7 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 - [Knowledge base](#knowledge-base)
 - [Quick start (local pilot)](#quick-start-local-pilot)
 - [Configuration](#configuration)
-- [Adding or changing a skill](#adding-or-changing-a-skill)
+- [Adding or changing a tool](#adding-or-changing-a-tool)
 - [Project layout](#project-layout)
 - [Tests](#tests)
 - [Going to production](#going-to-production)
@@ -29,24 +40,25 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 
 **Sign-in and access**
 - Google sign-in, limited to one Workspace domain (`@unicommerce.com`). The people listed in `ADMIN_EMAILS` are admins, and admins can make others admins.
-- Role-based access: each role has a set of skills, and admins can give one person an extra skill. Users can request a locked skill, and admins grant or decline it.
+- Role-based access: each role has a set of tools, and admins can give one person an extra tool. Users can request a locked tool, and admins grant or decline it.
 
 **Chat**
-- One skill per chat. Follow-up messages continue the same Claude session.
+- One tool per chat. Follow-up messages continue the same Claude session.
 - A live activity panel shows each step: Jira reads, code reads, replica queries, logs, knowledge base lookups.
-- Documents the skill writes appear as download cards, and every proposed Jira comment appears as an Approve card.
+- Documents the tool writes appear as download cards, and every proposed Jira comment appears as an Approve card.
 
 **Access to company systems**
 - **Shared reads:** Jira, Confluence, replicas, logs, tickets, and platform-managed code clones. Users need no GitHub access.
-- **Writes go out under the user's own account:** a skill can only propose a Jira comment. Unitool posts it with the user's Jira API token, classic or scoped, stored encrypted, after they click Approve.
+- **Writes go out under the user's own account:** a tool can only propose a Jira comment. Unitool posts it with the user's Jira API token, classic or scoped, stored encrypted, after they click Approve.
 - **Kapture under the user's own login:** each user connects Kapture with their username and password. Unitool checks the login against Kapture, stores it encrypted, and starts the Kapture MCP server with it only for that user's runs. The host machine's Kapture credentials are never used.
 
 **Knowledge base**
 - A knowledge graph shared across all chats. Runs look things up before exploring, and save facts they've verified under strict rules. See [Knowledge base](#knowledge-base).
 
 **Admin**
-- **Users and access:** a role-by-skill grid and pending access requests.
-- **Usage and cost:** per person, per skill and per day, including tokens, cost, the skills each person used and approved writes.
+- **Users and access:** a role-by-tool grid and pending access requests.
+- **Tools and models:** pick each tool's Claude model from a dropdown (with prices and a recommended tag), and see who changed what and when.
+- **Usage and cost:** per person, per tool and per day, including tokens, cost, the tools each person used and approved writes.
 - **Knowledge:** an interactive graph with Obsidian, GraphML and JSON export.
 - **Audit log:** every run, draft, post, guard block and access change.
 
@@ -59,22 +71,22 @@ browser (React) ──POST message──> FastAPI ──queue──> worker thre
      ▲                               │                 │ 1. refresh shared code clones (repos.yaml)
      └────── SSE live events ────────┘                 │ 2. "Known context" from the knowledge base
                                                        │ 3. claude -p --resume <session> --output-format stream-json
-                                                       │      system prompt = platform contract + skill playbook
-                                                       │      --permission-mode dontAsk + allow-list from skills/<id>.yaml
+                                                       │      system prompt = platform contract + the tool's skills
+                                                       │      --permission-mode dontAsk + allow-list from tools/<id>.yaml
                                                        │      MCP: Atlassian (read), mysql-agent, unitrail, kapture,
                                                        │           platform (propose_jira_comment, kb_search/kb_get/kb_propose)
                                                        │ 4. events, drafts, files, usage → SQLite → UI
                                                        └ approved drafts are posted to Jira with the user's own token
 ```
 
-- **Platform contract** (`api/platform_api/runner.py`): tells the skill how to behave in chat.
+- **Platform contract** (`api/platform_api/runner.py`): tells the tool how to behave in chat.
   - Ask questions in the reply.
   - Never write to Jira directly, only propose.
   - Put documents in `./out`.
   - Keep reads small.
   - Use the knowledge base.
 - **Cost controls:**
-  - Each skill sets its model and effort (Sonnet 5.5 at medium by default).
+  - Each tool sets its model and effort (Sonnet 5.5 at medium by default).
   - Jira issues are fetched with only the fields needed.
   - Server names come from the run context instead of the full catalog.
   - Subagents are blocked.
@@ -85,11 +97,11 @@ browser (React) ──POST message──> FastAPI ──queue──> worker thre
 
 | Layer | What it enforces |
 |---|---|
-| `--permission-mode dontAsk` + allow-list | A skill can only call the tools listed in its manifest; everything else is refused |
+| `--permission-mode dontAsk` + allow-list | A tool can only call the MCP tools listed in its manifest; everything else is refused |
 | File writes | Only inside the chat's `./out` folder |
 | Jira | No direct writes (comment, edit, transition, create are disallowed). Comments are drafts the user approves; they post under the user's account |
 | Guard hook (`api/platform_api/guard.py`) | Bash only for the Jira attachment download and the converter. MySQL: one read-only statement per call (`SELECT`/`WITH`/`EXPLAIN`/`SHOW`/`DESCRIBE`), connections by catalog `serverName` only, never `readOnly:false`, custom hosts or SSH settings |
-| Access | Every API call checks the user's role and skills; chats and files are visible only to their owner |
+| Access | Every API call checks the user's role and tools; chats and files are visible only to their owner |
 | Credentials | Jira tokens and Kapture passwords are encrypted at rest (Fernet, `ENC_KEY`). The per-run MCP config that carries a Kapture login lives outside the agent's readable folders and is deleted when the run ends |
 | Audit | Runs, drafts, posts, guard blocks, knowledge saves and rejections, access changes |
 
@@ -97,7 +109,7 @@ The MySQL guard is a second line of defence. The replica users should also have 
 
 ## Knowledge base
 
-A graph of notes (code components, tables, settings, flows, tickets, incidents, tenants, servers, lessons), each with facts that cite their source. Only admins can see it, under **Admin → Knowledge**. Every skill run can read it and save to it.
+A graph of notes (code components, tables, settings, flows, tickets, incidents, tenants, servers, lessons), each with facts that cite their source. Only admins can see it, under **Admin → Knowledge**. Every tool run can read it and save to it.
 
 - **Reading:** at the start of each turn, the platform adds notes for the tickets, tenants and code names mentioned to the run's context. The agent can also call `kb_search` and `kb_get`. Notes are hints: the agent opens a code fact's cited line before relying on it.
 - **Saving:** the agent calls `kb_propose`, and the platform enforces these rules (`api/platform_api/knowledge.py`):
@@ -109,6 +121,7 @@ A graph of notes (code components, tables, settings, flows, tickets, incidents, 
 | Tenant | Only tenant to server, with a server from the replica catalog |
 | Anything | Rejected if it looks like personal data, credentials or money figures |
 
+- **Help sites:** "Import help sites" loads every article from the [Unicommerce Support Portal](https://support.unicommerce.com/) (through its WordPress API) and every page of the [API documentation](https://documentation.unicommerce.com/docs/using-the-document.html) (through its page data) as `doc` notes, with categories, full-text search and source links. Re-running it updates pages in place. You can also run it from the command line: `cd api && .venv/bin/python -m platform_api.docsites`.
 - **Upkeep:**
   - "Re-check code facts" marks facts stale when their cited code changes.
   - "Import seed docs" loads the sonic lessons log, the on-call RCA docs and the domain map.
@@ -163,11 +176,12 @@ The first run creates `api/.venv`, installs the Python packages, and builds the 
 
 | What | Where |
 |---|---|
-| Users, roles, role skills, extra grants, access requests | SQLite `DATA_DIR/platform.db`: `users`, `roles`, `role_skills`, `user_skills`, `access_requests` |
+| Users, roles, role tools, extra grants, access requests | SQLite `DATA_DIR/platform.db`: `users`, `roles`, `role_skills`, `user_skills`, `access_requests` |
 | Jira and Kapture logins | `jira_credentials`, `kapture_credentials`: token or password encrypted with `ENC_KEY` |
 | Chats | `conversations`, `messages` (user and assistant text), `run_events` (live steps, notices, files), `proposals` (drafted comments and outcomes) |
 | Usage and cost | `runs`: per turn duration, cost, input, output and cache tokens, tool calls, guard blocks, code commit |
 | Knowledge graph | `kb_notes`, `kb_facts`, `kb_links`, plus the `kb_fts` full-text index |
+| Tool model choices and their history | `tool_settings`, `tool_setting_changes` |
 | Audit log | `audit` |
 | Chat files | `DATA_DIR/conversations/<id>/`: `out/` (documents), `input/` (run context, attachments), `stream-*.jsonl` (full run transcripts) |
 | Code clones | `DATA_DIR/repos/` |
@@ -191,30 +205,40 @@ All settings come from `.env`; see `.env.example`.
 | `PORT` | Server port | `8000` |
 | `DATA_DIR` | SQLite database, chat folders, shared code clones | `~/unitool-data` |
 | `PLAYBOOKS_DIR` | Skill playbooks | `./playbooks` |
+| `TOOLS_DIR` | Tool manifests | `./tools` |
 | `JIRA_SITE` / `JIRA_CLOUD_ID` | Jira site and cloud id | Unicommerce |
-| `CLAUDE_BIN` / `MODEL` | Claude CLI path and default model | `claude` / `claude-opus-5-5` (skills override) |
+| `CLAUDE_BIN` / `MODEL` | Claude CLI path and default model | `claude` / `claude-opus-5-5` (tools override) |
 | `WORKERS` / `RUN_TIMEOUT_S` | Parallel runs and per-run timeout | `2` / `2400` |
 | `PLATFORM_ANTHROPIC_API_KEY` | Org API key; empty means the logged-in Claude subscription | empty |
 
 Shared code clones are listed in `repos.yaml` (URL, branch, path, refresh interval).
 
-## Adding or changing a skill
+## Adding or changing a tool
 
-1. Put the playbook under `playbooks/<id>/`.
-2. Add `skills/<id>.yaml`:
+A tool is one or more skills plus the connections they need.
+
+1. Put each skill under `playbooks/<skill>/`, as a folder with a `SKILL.md`.
+2. Add `tools/<id>.yaml`:
 
 ```yaml
-id: myskill
-name: My skill
-mark: MS
+id: mytool
+name: My tool
+mark: MT
 description: One line shown in the sidebar.
 model: claude-sonnet-5-5
 effort: medium
-entry: ${PLAYBOOKS_DIR}/myskill/SKILL.md      # appended to the system prompt
-skill_dir: ${PLAYBOOKS_DIR}/myskill           # relative paths in the playbook resolve here
+skills:                                       # one or more, appended to the system prompt in order
+  - name: my-skill
+    path: ${PLAYBOOKS_DIR}/my-skill
+  - name: my-helper-skill
+    path: ${PLAYBOOKS_DIR}/my-helper-skill
+files_dir: ${PLAYBOOKS_DIR}                   # optional; folder the agent may read (default: the skills' common folder)
+everyone: false                               # true = every signed-in user gets this tool
+recommended_model: claude-sonnet-5-5          # shown as (recommended) in Admin → Tools and models
+knowledge: readwrite                          # or read: search the knowledge base but never save
 repos: [uniware]                              # shared code clones from repos.yaml
-mcp_servers: [mysql-agent]                    # names in ~/.claude.json
-tools:                                        # exact MCP tool names it may call
+mcp_servers: [mysql-agent]                    # names in ~/.claude.json (kapture uses each user's own login)
+mcp_tools:                                    # exact MCP tool names it may call
   - mcp__mysql-agent__execute_query
 atlassian_read: true
 attachments: false                            # allow the Jira attachment download + converter
@@ -222,13 +246,15 @@ proposals: [jira_comment]
 starter_prompts: [Example request]
 ```
 
-3. Restart, then give a role the skill under **Admin → Users and access**.
+3. Restart, then give a role the tool under **Admin → Users and access**.
 
-The bundled playbooks are copies:
+Manifests in the older single-skill format (`entry`, `skill_dir`, `tools`) still load.
+
+The bundled skills are copies:
 - `playbooks/sonic` comes from `uniware-skills/sonic`.
 - `playbooks/oncall` comes from the on-call-debug-agent plugin, without its Python scripts, cookies, data snapshots, the browser companion page and the SeaTable feedback flow.
 
-Refresh them from those sources when the skills change.
+Refresh them from those sources when the skills change. In the database and API, a tool's id is still stored as `skill_id`, for history.
 
 ## Project layout
 
@@ -243,11 +269,14 @@ unitool/
 │   │   ├── knowledge.py    knowledge graph, save rules, search, export, seed import
 │   │   ├── proposals_mcp.py  MCP tools: propose_jira_comment, kb_search, kb_get, kb_propose
 │   │   ├── jira.py         post approved comments as the user; markdown to Jira wiki
-│   │   ├── auth.py rbac.py db.py config.py repos.py skills.py steps.py convert.py security.py
+│   │   ├── tools.py        tool manifests: MCP servers + one or more skills
+│   │   ├── kapture.py      per-user Kapture login, verified through the Kapture MCP server
+│   │   ├── docsites.py     imports the Support Portal and API docs into the knowledge graph
+│   │   ├── auth.py rbac.py db.py config.py repos.py steps.py convert.py security.py
 │   └── tests/              pytest suite with a fake claude CLI
 ├── web/                    React + Vite frontend
-├── skills/                 skill manifests (sonic.yaml, oncall.yaml)
-├── playbooks/              bundled skill playbooks
+├── tools/                  tool manifests (sonic.yaml, oncall.yaml): MCPs + skills
+├── playbooks/              bundled skills (one folder per skill)
 ├── repos.yaml              shared code clones
 ├── run-local.sh            start locally
 └── .env.example

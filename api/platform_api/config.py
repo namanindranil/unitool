@@ -33,7 +33,7 @@ class Settings:
     run_timeout_s: int
     workers: int
     python: str
-    skills_dir: Path
+    tools_dir: Path
     repos_file: Path
     web_dist: Path
     internal_url: str = "http://127.0.0.1:8000"
@@ -74,7 +74,7 @@ def get_settings() -> Settings:
         run_timeout_s=int(os.environ.get("RUN_TIMEOUT_S", "2400")),
         workers=int(os.environ.get("WORKERS", "2")),
         python=os.environ.get("PLATFORM_PYTHON", sys.executable),
-        skills_dir=Path(os.environ.get("SKILLS_MANIFEST_DIR", str(ROOT / "skills"))),
+        tools_dir=Path(os.environ.get("TOOLS_DIR", os.environ.get("SKILLS_MANIFEST_DIR", str(ROOT / "tools")))),
         repos_file=Path(os.environ.get("REPOS_FILE", str(ROOT / "repos.yaml"))),
         web_dist=Path(os.environ.get("WEB_DIST", str(ROOT / "web" / "dist"))),
         env_subst=subst,

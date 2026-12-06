@@ -16,11 +16,11 @@ type SimLink = SimulationLinkDatum<SimNode> & { rel: string };
 const TYPE_COLORS: Record<string, string> = {
   code_component: "#5d3c8c", table: "#1f87c2", setting: "#946500", flow: "#8a5fa8", lesson: "#c89211",
   ticket: "#336918", incident_pattern: "#b71c1c", tenant: "#0b6e6e", server: "#424242", domain: "#4a2674",
-  runbook: "#84a436", topic: "#8d8d8d",
+  runbook: "#84a436", topic: "#8d8d8d", doc: "#1f6fc5",
 };
 const TYPE_LABEL: Record<string, string> = {
   code_component: "Code", table: "Table", setting: "Setting", flow: "Flow", lesson: "Lesson", ticket: "Ticket",
-  incident_pattern: "Incident", tenant: "Tenant", server: "Server", domain: "Module", runbook: "Runbook", topic: "Topic",
+  incident_pattern: "Incident", tenant: "Tenant", server: "Server", domain: "Module", runbook: "Runbook", topic: "Topic", doc: "Doc",
 };
 const W = 1000, H = 640;
 
@@ -28,7 +28,8 @@ export function Knowledge() {
   const [g, setG] = useState<Graph | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [note, setNote] = useState<Note | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(new Set());
+  const [hidden, setHidden] = useState<Set<string>>(new Set(["doc"]));     // ~1,100 help pages: off by default
+  const [sites, setSites] = useState<{ state: string; site: string; done: number; total: number; created: number; updated: number; errors: string[] } | null>(null);
   const [query, setQuery] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);
   const [busy, setBusy] = useState("");
@@ -38,12 +39,24 @@ export function Knowledge() {
 
   const load = useCallback(async () => setG(await api.get<Graph>("/api/admin/kb/graph")), []);
   useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    let timer: number | undefined;
+    const poll = async () => {
+      const p = await api.get<NonNullable<typeof sites>>("/api/admin/kb/import-sites");
+      setSites(p);
+      if (p.state === "running") timer = window.setTimeout(poll, 2000); else if (p.state === "done") load();
+    };
+    poll();
+    return () => window.clearTimeout(timer);
+  }, [load]);
   useEffect(() => { if (selected != null) api.get<Note>(`/api/admin/kb/notes/${selected}`).then(setNote); else setNote(null); }, [selected]);
 
   const laid = useMemo(() => {
     if (!g) return null;
-    const nodes: SimNode[] = g.nodes.map((n) => ({ ...n }));
-    const links: SimLink[] = g.edges.map((e) => ({ source: e.source, target: e.target, rel: e.rel }));
+    const nodes: SimNode[] = g.nodes.filter((n) => !hidden.has(n.type)).map((n) => ({ ...n }));
+    const ids = new Set(nodes.map((n) => n.id));
+    const links: SimLink[] = g.edges.filter((e) => ids.has(e.source) && ids.has(e.target))
+      .map((e) => ({ source: e.source, target: e.target, rel: e.rel }));
     const sim = forceSimulation(nodes)
       .force("link", forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(60).strength(0.6))
       .force("charge", forceManyBody().strength(-160))
@@ -54,12 +67,12 @@ export function Knowledge() {
       .stop();
     sim.tick(320);
     // Fit the view to the laid-out graph (with room for labels).
-    const xs = nodes.map((n) => n.x ?? 0), ys = nodes.map((n) => n.y ?? 0);
+    const xs = nodes.length ? nodes.map((n) => n.x ?? 0) : [W / 2], ys = nodes.length ? nodes.map((n) => n.y ?? 0) : [H / 2];
     const pad = 60;
     const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad * 2.5, minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
     const box = { x: minX, y: minY, w: Math.max(200, maxX - minX), h: Math.max(160, maxY - minY) };
     return { nodes, links, box };
-  }, [g]);
+  }, [g, hidden]);
 
   const q = query.trim().toLowerCase();
   const visible = (n: GNode) => !hidden.has(n.type) && (!staleOnly || n.stale > 0);
@@ -91,13 +104,18 @@ export function Knowledge() {
       <div className="row-between">
         <div className="page-head">
           <h1 className="h1">Knowledge</h1>
-          <p className="lead">What skills have learned across all chats. Runs look things up here before exploring, and save verified facts back.</p>
+          <p className="lead">What tools have learned across all chats. Runs look things up here before exploring, and save verified facts back.</p>
         </div>
         <div className="inline-form">
           <button className="btn btn-secondary btn-sm" disabled={!!busy} onClick={() => act("import", async () => {
             const r = await api.post<{ notes: number; facts: number }>("/api/admin/kb/import-seed");
             return `Imported ${r.notes} new notes and ${r.facts} facts from the lessons log, RCA docs and domain map.`;
           })}>{busy === "import" ? "Importing…" : "Import seed docs"}</button>
+          <button className="btn btn-secondary btn-sm" disabled={!!busy || sites?.state === "running"} onClick={async () => {
+            const p = await api.post<NonNullable<typeof sites>>("/api/admin/kb/import-sites"); setSites(p);
+            const poll = async () => { const q = await api.get<NonNullable<typeof sites>>("/api/admin/kb/import-sites"); setSites(q); if (q.state === "running") window.setTimeout(poll, 2000); else load(); };
+            window.setTimeout(poll, 2000);
+          }}>{sites?.state === "running" ? "Importing help sites…" : "Import help sites"}</button>
           <button className="btn btn-secondary btn-sm" disabled={!!busy} onClick={() => act("recheck", async () => {
             const r = await api.post<{ checked: number; active: number; stale: number }>("/api/admin/kb/recheck");
             return `Checked ${r.checked} code facts against the latest code: ${r.active} still hold, ${r.stale} stale.`;
@@ -108,6 +126,13 @@ export function Knowledge() {
         </div>
       </div>
       {msg && <div className="note note-info" role="status">{msg}</div>}
+      {sites && sites.state !== "idle" && (
+        <div className={"note " + (sites.state === "failed" ? "note-danger" : "note-info")} role="status">
+          {sites.state === "running" ? `Importing ${sites.site}: ${sites.done} of ${sites.total || "?"} pages` : sites.state === "done" ? "Help sites imported" : "Help-site import failed"}
+          {` · ${sites.created} new, ${sites.updated} updated`}{sites.errors.length ? ` · ${sites.errors.length} errors` : ""}
+          <span className="muted small">Support portal articles and API documentation pages become "Doc" notes that Info Lookup searches.</span>
+        </div>
+      )}
 
       <div className="tiles">
         <div className="tile"><span className="muted small">Notes</span><span className="tile-v">{g.stats.notes}</span><span className="muted small">{g.stats.links} links</span></div>
@@ -119,7 +144,7 @@ export function Knowledge() {
       {empty ? (
         <div className="card pad">
           <h2 className="h3">Nothing stored yet</h2>
-          <p className="lead">Import the seed docs to start, or let skill runs add verified facts as they work.</p>
+          <p className="lead">Import the seed docs to start, or let tool runs add verified facts as they work.</p>
         </div>
       ) : (
         <div className="kb-layout">

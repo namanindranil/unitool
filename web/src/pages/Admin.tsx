@@ -17,11 +17,12 @@ type AuditRow = { id: number; at: string; action: string; skillId: string; targe
 
 export function Admin({ path, skills }: { path: string; skills: Skill[]; me: Me }) {
   const tab = path.startsWith("/admin/usage") ? "usage" : path.startsWith("/admin/audit") ? "audit"
-    : path.startsWith("/admin/knowledge") ? "knowledge" : "users";
+    : path.startsWith("/admin/knowledge") ? "knowledge" : path.startsWith("/admin/tools") ? "tools" : "users";
   return (
     <main className="page page-wide">
       <nav aria-label="Admin" className="subnav">
         <Link to="/admin/users" className={"subnav-link" + (tab === "users" ? " active" : "")}>Users and access</Link>
+        <Link to="/admin/tools" className={"subnav-link" + (tab === "tools" ? " active" : "")}>Tools and models</Link>
         <Link to="/admin/usage" className={"subnav-link" + (tab === "usage" ? " active" : "")}>Usage and cost</Link>
         <Link to="/admin/knowledge" className={"subnav-link" + (tab === "knowledge" ? " active" : "")}>Knowledge</Link>
         <Link to="/admin/audit" className={"subnav-link" + (tab === "audit" ? " active" : "")}>Audit log</Link>
@@ -30,6 +31,7 @@ export function Admin({ path, skills }: { path: string; skills: Skill[]; me: Me 
       {tab === "usage" && <UsageTab />}
       {tab === "audit" && <AuditTab skills={skills} />}
       {tab === "knowledge" && <Knowledge />}
+      {tab === "tools" && <ToolsTab />}
     </main>
   );
 }
@@ -53,7 +55,7 @@ function UsersTab({ skills }: { skills: Skill[] }) {
     <div className="stack-24">
       <div className="page-head">
         <h1 className="h1">Users and access</h1>
-        <p className="lead">A role decides which skills a user sees. Admins see every skill and manage everything here.</p>
+        <p className="lead">A role decides which tools a user sees. Admins see every tool and manage everything here. A tool is a set of skills plus the connections they need.</p>
       </div>
       {error && <div className="note note-danger">{error}</div>}
 
@@ -81,7 +83,7 @@ function UsersTab({ skills }: { skills: Skill[] }) {
         </form>
         <div className="card table-wrap">
           <table className="table">
-            <thead><tr><th>User</th><th>Role</th><th>Extra skills</th><th>Skills they see</th><th>Admin</th><th>Active</th><th>Last seen</th></tr></thead>
+            <thead><tr><th>User</th><th>Role</th><th>Extra tools</th><th>Tools they see</th><th>Admin</th><th>Active</th><th>Last seen</th></tr></thead>
             <tbody>
               {users.map((u) => (
                 <tr key={u.id} className={u.disabled ? "row-disabled" : ""}>
@@ -117,7 +119,7 @@ function UsersTab({ skills }: { skills: Skill[] }) {
 
       <section className="stack-12">
         <div className="row-between">
-          <div><h2 className="h2">Roles and skills</h2><span className="muted small">Tick a box to give everyone in that role the skill. It applies from their next message.</span></div>
+          <div><h2 className="h2">Roles and tools</h2><span className="muted small">Tick a box to give everyone in that role the tool. It applies from their next message.</span></div>
           <form className="inline-form" onSubmit={(e) => { e.preventDefault(); if (newRole.trim()) run(async () => { await api.post("/api/admin/roles", { name: newRole.trim(), skills: [] }); setNewRole(""); }); }}>
             <label className="sr-only" htmlFor="new-role">New role name</label>
             <input id="new-role" className="input" placeholder="New role, e.g. Support L2" value={newRole} onChange={(e) => setNewRole(e.target.value)} />
@@ -126,19 +128,21 @@ function UsersTab({ skills }: { skills: Skill[] }) {
         </div>
         <div className="card table-wrap">
           <table className="table matrix">
-            <thead><tr><th>Role</th>{skills.map((s) => <th key={s.id} className="center">{s.name}</th>)}<th /></tr></thead>
+            <thead><tr><th>Role</th>{skills.map((s) => <th key={s.id} className="center">{s.name}{s.everyone ? <div className="muted small">Everyone</div> : null}</th>)}<th /></tr></thead>
             <tbody>
-              <tr><th scope="row"><div>Admin</div><div className="muted small">Every skill</div></th>{skills.map((s) => <td key={s.id} className="center"><input type="checkbox" checked disabled aria-label={`Admin: ${s.name}`} /></td>)}<td /></tr>
+              <tr><th scope="row"><div>Admin</div><div className="muted small">Every tool</div></th>{skills.map((s) => <td key={s.id} className="center"><input type="checkbox" checked disabled aria-label={`Admin: ${s.name}`} /></td>)}<td /></tr>
               {roles.map((r) => (
                 <tr key={r.id}>
                   <th scope="row"><div>{r.name}</div><div className="muted small">{r.userCount} {r.userCount === 1 ? "user" : "users"}</div></th>
-                  {skills.map((s) => (
+                  {skills.map((s) => s.everyone ? (
+                    <td key={s.id} className="center"><input type="checkbox" checked disabled aria-label={`${r.name}: ${s.name} (everyone)`} title="Open to everyone" /></td>
+                  ) : (
                     <td key={s.id} className="center">
                       <input type="checkbox" aria-label={`${r.name}: ${s.name}`} checked={r.skills.includes(s.id)}
                              onChange={(e) => run(() => api.put(`/api/admin/roles/${r.id}`, { name: r.name, description: r.description, skills: e.target.checked ? [...r.skills, s.id] : r.skills.filter((x) => x !== s.id) }))} />
                     </td>
                   ))}
-                  <td><button className="btn btn-text btn-sm" onClick={() => { if (confirm(`Delete role ${r.name}? Its users keep their accounts but lose its skills.`)) run(() => api.del(`/api/admin/roles/${r.id}`)); }}>Delete</button></td>
+                  <td><button className="btn btn-text btn-sm" onClick={() => { if (confirm(`Delete role ${r.name}? Its users keep their accounts but lose its tools.`)) run(() => api.del(`/api/admin/roles/${r.id}`)); }}>Delete</button></td>
                 </tr>
               ))}
             </tbody>
@@ -160,7 +164,7 @@ function UsageTab() {
   return (
     <div className="stack-24">
       <div className="row-between">
-        <div className="page-head"><h1 className="h1">Usage and cost</h1><p className="lead">Runs, cost and skills used by each person.</p></div>
+        <div className="page-head"><h1 className="h1">Usage and cost</h1><p className="lead">Runs, cost and tools used by each person.</p></div>
         <div className="field">
           <label className="field-label" htmlFor="period">Period</label>
           <select id="period" className="input" value={days} onChange={(e) => setDays(Number(e.target.value))}>
@@ -193,7 +197,7 @@ function UsageTab() {
         <h2 className="h2">By person</h2>
         <div className="card table-wrap">
           <table className="table">
-            <thead><tr><th>Person</th><th className="num">Runs</th><th className="num">Cost</th><th className="num">Tokens</th><th>Skills used</th><th className="num">Comments posted</th><th>Last run</th></tr></thead>
+            <thead><tr><th>Person</th><th className="num">Runs</th><th className="num">Cost</th><th className="num">Tokens</th><th>Tools used</th><th className="num">Comments posted</th><th>Last run</th></tr></thead>
             <tbody>
               {u.byUser.length === 0 && <tr><td colSpan={7} className="muted">No runs in this period.</td></tr>}
               {u.byUser.map((x) => (
@@ -211,7 +215,7 @@ function UsageTab() {
                     <tr className="detail-row">
                       <td colSpan={7}>
                         <table className="table inner">
-                          <thead><tr><th>Skill</th><th className="num">Runs</th><th className="num">Cost</th><th className="num">Time</th><th className="num">Tool calls</th><th className="num">Guard blocks</th></tr></thead>
+                          <thead><tr><th>Tool</th><th className="num">Runs</th><th className="num">Cost</th><th className="num">Time</th><th className="num">Tool calls</th><th className="num">Guard blocks</th></tr></thead>
                           <tbody>{x.skills.map((s) => (
                             <tr key={s.skillId}><td>{s.name}</td><td className="num">{s.runs}</td><td className="num">{money(s.costUsd)}</td><td className="num">{duration(s.durationMs)}</td><td className="num">{s.toolCalls}</td><td className="num">{s.guardBlocks}</td></tr>
                           ))}</tbody>
@@ -227,10 +231,10 @@ function UsageTab() {
       </section>
 
       <section className="stack-12">
-        <h2 className="h2">By skill</h2>
+        <h2 className="h2">By tool</h2>
         <div className="card table-wrap">
           <table className="table">
-            <thead><tr><th>Skill</th><th className="num">Runs</th><th className="num">Cost</th><th className="num">Avg cost</th><th className="num">Avg time</th><th className="num">Guard blocks</th></tr></thead>
+            <thead><tr><th>Tool</th><th className="num">Runs</th><th className="num">Cost</th><th className="num">Avg cost</th><th className="num">Avg time</th><th className="num">Guard blocks</th></tr></thead>
             <tbody>{u.bySkill.map((s) => (
               <tr key={s.skillId}><td className="strong">{s.name}</td><td className="num">{s.runs}</td><td className="num">{money(s.costUsd)}</td><td className="num">{money(s.runs ? s.costUsd / s.runs : 0)}</td><td className="num">{duration(s.runs ? s.durationMs / s.runs : 0)}</td><td className="num">{s.guardBlocks}</td></tr>
             ))}</tbody>
@@ -242,7 +246,84 @@ function UsageTab() {
   );
 }
 
-const ACTIONS = ["", "kb_saved", "kb_rejected", "kb_lookup", "run_started", "run_finished", "proposal_drafted", "proposal_posted", "proposal_discarded", "guard_blocked", "sign_in", "access_requested", "access_decided", "user_changed", "role_changed", "jira_connected"];
+type ModelOpt = { id: string; label: string; input: number; output: number; note: string };
+type AdminTool = { id: string; name: string; mark: string; description: string; skills: string[]; connections: string[]; everyone: boolean; model: string; manifestModel: string; recommendedModel: string; overridden: boolean; effort: string };
+type ToolChange = { id: number; at: string; tool: string; field: string; from: string; to: string; user: { name: string; email: string } | null };
+
+function ToolsTab() {
+  const [data, setData] = useState<{ tools: AdminTool[]; modelOptions: ModelOpt[] } | null>(null);
+  const [hist, setHist] = useState<ToolChange[]>([]);
+  const [msg, setMsg] = useState("");
+  const load = useCallback(async () => {
+    const [d, h] = await Promise.all([api.get<{ tools: AdminTool[]; modelOptions: ModelOpt[] }>("/api/admin/tools"), api.get<ToolChange[]>("/api/admin/tools/history")]);
+    setData(d); setHist(h);
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!data) return <p className="muted">Loading…</p>;
+  const label = (id: string) => data.modelOptions.find((m) => m.id === id)?.label ?? id;
+  const optText = (m: ModelOpt, t: AdminTool) => `${m.label} · $${m.input} / $${m.output} per M tokens${m.id === t.recommendedModel ? " (recommended)" : ""}`;
+  return (
+    <div className="stack-24">
+      <div className="page-head">
+        <h1 className="h1">Tools and models</h1>
+        <p className="lead">A tool is one or more skills plus the connections they need. Pick which Claude model each tool runs on; the change applies from the next message.</p>
+      </div>
+      {msg && <div className="note note-info" role="status">{msg}</div>}
+      <div className="card table-wrap">
+        <table className="table">
+          <thead><tr><th>Tool</th><th>Skills</th><th>Connects to</th><th>Access</th><th>Model</th></tr></thead>
+          <tbody>
+            {data.tools.map((t) => (
+              <tr key={t.id}>
+                <td><div className="row-8"><span className="skill-mark on" aria-hidden="true">{t.mark}</span><span className="strong">{t.name}</span></div><div className="muted small tool-desc">{t.description}</div></td>
+                <td><div className="chips">{t.skills.map((s) => <span key={s} className="chip chip-purple">{s}</span>)}</div></td>
+                <td><div className="chips">{t.connections.length ? t.connections.map((c) => <span key={c} className="chip chip-grey">{c}</span>) : <span className="muted small">Knowledge base only</span>}</div></td>
+                <td>{t.everyone ? <span className="chip chip-success">Everyone</span> : <span className="muted small">By role</span>}</td>
+                <td className="model-cell">
+                  <label className="sr-only" htmlFor={`model-${t.id}`}>Model for {t.name}</label>
+                  <select id={`model-${t.id}`} className="input input-sm model-select" value={t.model} onChange={async (e) => {
+                    const next = e.target.value;
+                    if (!confirm(`Switch ${t.name} from ${label(t.model)} to ${label(next)}? It applies from the next message.`)) return;
+                    try { await api.put(`/api/admin/tools/${t.id}/model`, { model: next }); setMsg(`${t.name} now runs on ${label(next)}.`); await load(); }
+                    catch (x) { setMsg((x as Error).message); }
+                  }}>
+                    {data.modelOptions.map((m) => <option key={m.id} value={m.id}>{optText(m, t)}</option>)}
+                  </select>
+                  <div className="muted small">{t.model === t.recommendedModel ? "Using the recommended model" : `Recommended: ${label(t.recommendedModel)}`}</div>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <div className="card pad">
+        <h2 className="h3">Models</h2>
+        <ul className="model-notes">{data.modelOptions.map((m) => <li key={m.id}><b>{m.label}</b> · ${m.input} / ${m.output} per M tokens. {m.note}</li>)}</ul>
+      </div>
+      <section className="stack-12">
+        <h2 className="h2">Change history</h2>
+        <div className="card table-wrap">
+          <table className="table">
+            <thead><tr><th>When</th><th>Who</th><th>Tool</th><th>Change</th></tr></thead>
+            <tbody>
+              {hist.length === 0 && <tr><td colSpan={4} className="muted">No changes yet. Every tool uses the model from its manifest.</td></tr>}
+              {hist.map((h) => (
+                <tr key={h.id}>
+                  <td className="muted nowrap">{new Date(h.at).toLocaleString()}</td>
+                  <td>{h.user ? <><div className="strong">{h.user.name}</div><div className="muted small">{h.user.email}</div></> : "—"}</td>
+                  <td>{h.tool}</td>
+                  <td>Model: {label(h.from)} → <b>{label(h.to)}</b></td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const ACTIONS = ["", "tool_model_changed", "kb_sites_import", "kb_saved", "kb_rejected", "kb_lookup", "run_started", "run_finished", "proposal_drafted", "proposal_posted", "proposal_discarded", "guard_blocked", "sign_in", "access_requested", "access_decided", "user_changed", "role_changed", "jira_connected"];
 
 function AuditTab({ skills }: { skills: Skill[] }) {
   const [rows, setRows] = useState<AuditRow[]>([]);
@@ -262,7 +343,7 @@ function AuditTab({ skills }: { skills: Skill[] }) {
       </div>
       <div className="card table-wrap">
         <table className="table">
-          <thead><tr><th>When</th><th>Who</th><th>Event</th><th>Skill · target</th><th>Detail</th><th>Outcome</th></tr></thead>
+          <thead><tr><th>When</th><th>Who</th><th>Event</th><th>Tool · target</th><th>Detail</th><th>Outcome</th></tr></thead>
           <tbody>
             {rows.map((r) => (
               <tr key={r.id}>

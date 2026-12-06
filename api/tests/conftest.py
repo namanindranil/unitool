@@ -29,6 +29,8 @@ def env(tmp_path_factory):
     oncall = playbooks / "oncall"
     (oncall / "debug-oncall").mkdir(parents=True)
     (oncall / "debug-oncall" / "SKILL.md").write_text("# oncall test playbook\n")
+    (oncall / "production-server-debug").mkdir(parents=True)
+    (oncall / "production-server-debug" / "SKILL.md").write_text("# production-server-debug test playbook\n")
     origin = tmp / "origin"
     origin.mkdir()
     git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(origin)]

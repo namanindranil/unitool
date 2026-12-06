@@ -15,10 +15,15 @@ def get_db():
         db.close()
 
 
+EVERYONE: set[str] = set()      # tool ids open to every signed-in user (filled at startup from the manifests)
+
+
 def allowed_skill_ids(user: User, all_ids: list[str]) -> list[str]:
+    """Tool ids this user may use. Admins: all. Others: role tools + extra grants + tools open to everyone."""
     if user.is_admin:
         return list(all_ids)
-    granted = {rs.skill_id for rs in (user.role.skills if user.role else [])} | {us.skill_id for us in user.extra_skills}
+    granted = ({rs.skill_id for rs in (user.role.skills if user.role else [])} | {us.skill_id for us in user.extra_skills}
+               | EVERYONE)
     return [i for i in all_ids if i in granted]
 
 
@@ -42,9 +47,9 @@ def require_admin(user: User = Depends(current_user)) -> User:
 def require_skill(request: Request, user: User, skill_id: str) -> None:
     skills = request.app.state.skills
     if skill_id not in skills:
-        raise HTTPException(404, "Unknown skill")
+        raise HTTPException(404, "Unknown tool")
     if skill_id not in allowed_skill_ids(user, list(skills)):
-        raise HTTPException(403, "You do not have access to this skill")
+        raise HTTPException(403, "You do not have access to this tool")
 
 
 def _aware(dt):

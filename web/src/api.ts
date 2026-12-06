@@ -1,6 +1,8 @@
+/** A tool = MCP servers + one or more skills. (Named Skill in code for history.) */
 export type Skill = {
-  id: string; name: string; mark: string; description: string; repos: string[]; connections: string[];
+  id: string; name: string; mark: string; description: string; skills: string[]; repos: string[]; connections: string[];
   starterPrompts: string[]; available: boolean; granted: boolean; requested: boolean; model: string; effort: string;
+  recommendedModel: string; everyone: boolean;
 };
 export type Me = {
   id: number; email: string; name: string; picture: string; isAdmin: boolean; role: { id: number; name: string } | null;

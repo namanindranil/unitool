@@ -89,6 +89,27 @@ class KaptureCredential(Base):
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class ToolSetting(Base):
+    """Admin overrides per tool (today: the model). Absent row = the manifest's model."""
+    __tablename__ = "tool_settings"
+    tool_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    model: Mapped[str] = mapped_column(String(60))
+    updated_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ToolSettingChange(Base):
+    """History of admin changes to tool settings."""
+    __tablename__ = "tool_setting_changes"
+    id: Mapped[int] = mapped_column(primary_key=True, autoincrement=True)
+    tool_id: Mapped[str] = mapped_column(String(40), index=True)
+    field: Mapped[str] = mapped_column(String(30), default="model")
+    old_value: Mapped[str] = mapped_column(String(60), default="")
+    new_value: Mapped[str] = mapped_column(String(60))
+    user_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now, index=True)
+
+
 class Conversation(Base):
     __tablename__ = "conversations"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)

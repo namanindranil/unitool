@@ -117,11 +117,11 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
 
   return (
     <div className="chat">
-      <aside className="chat-side" aria-label="Skills and recent chats">
+      <aside className="chat-side" aria-label="Tools and recent chats">
         <button className="btn btn-primary btn-block" onClick={() => { setNewSkill(null); navigate("/"); }}><Plus /> New chat</button>
         <section>
-          <h2 className="side-h">Your skills</h2>
-          {mine.length === 0 && <p className="muted small">No skills yet. Ask an admin to give your role access.</p>}
+          <h2 className="side-h">Your tools</h2>
+          {mine.length === 0 && <p className="muted small">No tools yet. Ask an admin to give your role access.</p>}
           {mine.map((s) => (
             <button key={s.id} className={"skill-row" + (!cid && skillId === s.id ? " selected" : "")}
                     onClick={() => { setNewSkill(s.id); navigate(`/?skill=${s.id}`); }}>
@@ -170,14 +170,15 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
                 <span className="skill-mark big on" aria-hidden="true">{skill.mark}</span>
                 <h1 className="h1">New chat with {skill.name}</h1>
                 <p className="lead">{skill.description}</p>
-                <div className="chips"><span className="muted small">Uses</span>{skill.connections.map((c) => <span key={c} className="chip chip-grey">{c}</span>)}</div>
-                {!skill.available && <div className="note note-warning">This skill's playbook is missing on the server. An admin needs to fix its path.</div>}
+                <div className="chips"><span className="muted small">Skills</span>{skill.skills.map((x) => <span key={x} className="chip chip-purple">{x}</span>)}</div>
+                <div className="chips"><span className="muted small">Connects to</span>{skill.connections.map((c) => <span key={c} className="chip chip-grey">{c}</span>)}</div>
+                {!skill.available && <div className="note note-warning">One of this tool's skills is missing on the server. An admin needs to fix its path.</div>}
                 <div className="stack-8">
                   {skill.starterPrompts.map((p) => <button key={p} className="starter" onClick={() => setText(p)}>{p}</button>)}
                 </div>
               </div>
             )}
-            {!conv && !skill && <div className="empty"><h1 className="h1">No skills yet</h1><p className="lead">An admin needs to give your role at least one skill.</p></div>}
+            {!conv && !skill && <div className="empty"><h1 className="h1">No tools yet</h1><p className="lead">An admin needs to give your role at least one tool.</p></div>}
 
             {conv?.messages.map((m) => m.role === "user" ? (
               <div key={m.id} className="bubble-user">{m.content}</div>
@@ -201,7 +202,7 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label htmlFor="composer" className="sr-only">Message</label>
             <textarea id="composer" rows={2} value={text} disabled={!skill}
-                      placeholder={skill ? (conv ? "Reply, or ask a follow-up" : `Message ${skill.name}`) : "No skill available"}
+                      placeholder={skill ? (conv ? "Reply, or ask a follow-up" : `Message ${skill.name}`) : "No tool available"}
                       onChange={(e) => setText(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } }} />
             <div className="composer-row">
@@ -220,9 +221,10 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
         <h2 className="h3">Run context</h2>
         {skill && (
           <section className="ctx-sec">
-            <h3 className="side-h">Skill</h3>
+            <h3 className="side-h">Tool</h3>
             <div className="strong">{skill.name}</div>
             <div className="muted small">{skill.description}</div>
+            <div className="chips"><span className="muted small">Skills</span>{skill.skills.map((x) => <span key={x} className="chip chip-purple">{x}</span>)}</div>
             <div className="muted small">Model {skill.model.replace("claude-", "")} · effort {skill.effort}</div>
           </section>
         )}

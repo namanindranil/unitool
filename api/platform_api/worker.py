@@ -15,7 +15,7 @@ import secrets
 
 from platform_api import knowledge
 from platform_api.runner import RunError, catalog_server_names, run_turn
-from platform_api.skills import Skill
+from platform_api.tools import Tool as Skill
 
 log = logging.getLogger("platform.worker")
 RUN_TOKENS: dict[str, knowledge.RunCtx] = {}      # per-run token -> context, for the internal knowledge API
@@ -86,6 +86,11 @@ class Worker:
         conv = db.get(Conversation, run.conversation_id)
         user = db.get(User, run.user_id)
         skill = self.skills[run.skill_id]
+        from dataclasses import replace as _replace
+        from platform_api.db import ToolSetting
+        override = db.get(ToolSetting, skill.id)
+        if override and override.model:
+            skill = _replace(skill, model=override.model)
         prompt_msg = db.query(Message).filter_by(run_id=run_id, role="user").one()
 
         def emit(kind: str, payload: dict) -> None:

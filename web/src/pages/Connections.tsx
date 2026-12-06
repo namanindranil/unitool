@@ -20,7 +20,7 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<
     <main className="page">
       <div className="page-head">
         <h1 className="h1">Connections</h1>
-        <p className="lead">Skills read through shared connections that the platform manages. Anything a skill writes, such as a Jira comment, goes out under your own account, and only after you approve it in the chat.</p>
+        <p className="lead">Tools read through shared connections that the platform manages. Anything a tool writes, such as a Jira comment, goes out under your own account, and only after you approve it in the chat.</p>
       </div>
 
       <section className="stack-12">
@@ -94,7 +94,7 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<
       </section>
 
       <section className="stack-12">
-        <div><h2 className="h2">Shared by the platform</h2><span className="muted small">Read only. Every user with the skill uses these.</span></div>
+        <div><h2 className="h2">Shared by the platform</h2><span className="muted small">Read only. Every user with the tool uses these.</span></div>
         <div className="card table-wrap">
           <table className="table">
             <thead><tr><th>Connection</th><th>Access</th><th>Used by</th><th>Status</th></tr></thead>

@@ -20,10 +20,10 @@ def test_domain_is_enforced(app):
 def test_rbac_roles_and_skill_visibility(client_for):
     admin = client_for("boss@unicommerce.com", "Boss")
     me = admin.get("/api/me").json()
-    assert me["isAdmin"] and set(me["skills"]) == {"sonic", "oncall"}
+    assert me["isAdmin"] and set(me["skills"]) == {"sonic", "oncall", "qna"}
 
     member = client_for("ritika@unicommerce.com", "Ritika")
-    assert member.get("/api/me").json()["skills"] == []
+    assert member.get("/api/me").json()["skills"] == ["qna"]          # QnA is open to everyone
     assert member.post("/api/conversations", json={"skillId": "sonic", "text": "hi"}).status_code == 403
     assert member.get("/api/admin/users").status_code == 403
 
@@ -39,7 +39,7 @@ def test_rbac_roles_and_skill_visibility(client_for):
     req = admin.get("/api/admin/requests").json()
     assert req and req[0]["skillId"] == "oncall"
     admin.post(f"/api/admin/requests/{req[0]['id']}", json={"decision": "grant_user"})
-    assert set(member.get("/api/me").json()["skills"]) == {"sonic", "oncall"}
+    assert set(member.get("/api/me").json()["skills"]) == {"sonic", "oncall", "qna"}
 
 
 def test_cannot_demote_or_disable_self(client_for):
@@ -256,3 +256,66 @@ def test_verify_falls_back_to_scoped_token_url(monkeypatch):
     import pytest as _p
     with _p.raises(ValueError, match="rejected"):
         jira.verify("https://site", "e@x.com", "bad", "cloud-1")
+
+
+def test_tool_is_mcps_plus_one_or_more_skills(app, env, tmp_path):
+    from platform_api import runner
+    from platform_api.config import get_settings
+    from platform_api.tools import load_tools
+    tools = app.state.skills
+    oncall = tools["oncall"]
+    assert [s.name for s in oncall.skills] == ["debug-oncall", "production-server-debug"] and oncall.available
+    assert oncall.files_dir.name == "oncall" and "Kapture" in oncall.public()["connections"]
+    assert oncall.public()["skills"] == ["debug-oncall", "production-server-debug"]
+    prompt = runner.build_system_prompt(oncall, "U", "u@unicommerce.com")
+    assert prompt.index("# Skill: debug-oncall") < prompt.index("# Skill: production-server-debug")
+    assert "this tool has 2 skill(s)" in prompt
+    # older single-entry manifests still load
+    d = tmp_path / "tools"; d.mkdir()
+    (d / "legacy.yaml").write_text("id: legacy\nname: Legacy\ndescription: x\nentry: ${PLAYBOOKS_DIR}/sonic/SKILL.md\n"
+                                   "skill_dir: ${PLAYBOOKS_DIR}/sonic\ntools: [mcp__x__y]\n")
+    from dataclasses import replace
+    legacy = load_tools(replace(get_settings(), tools_dir=d))["legacy"]
+    assert legacy.available and legacy.mcp_tools == ("mcp__x__y",) and legacy.skills[0].name == "sonic"
+
+
+def test_qna_is_open_to_everyone_read_only_and_cheap(app, client_for, env):
+    from platform_api import runner
+    from platform_api.config import get_settings
+    qna = app.state.skills["qna"]
+    assert qna.everyone and qna.knowledge == "read" and qna.model == "claude-haiku-5-5"
+    assert qna.recommended_model == "claude-haiku-5-5" and not qna.mcp_servers and not qna.proposals
+    newbie = client_for("newbie@unicommerce.com")
+    assert newbie.get("/api/me").json()["skills"] == ["qna"]
+    cmd = runner.command(qna, get_settings(), "q", Path("/s.md"), Path("/m.json"), [], None)
+    allowed = cmd[cmd.index("--allowedTools") + 1].split(",")
+    disallowed = cmd[cmd.index("--disallowedTools") + 1].split(",")
+    assert "mcp__platform__kb_search" in allowed and "mcp__platform__kb_propose" not in allowed
+    assert "mcp__platform__kb_propose" in disallowed and "mcp__platform__propose_jira_comment" not in allowed
+    assert "mcp__claude_ai_Atlassian_MCP__searchConfluence" in allowed and cmd[cmd.index("--model") + 1] == "claude-haiku-5-5"
+
+
+def test_admin_changes_tool_model_with_history(client_for, env):
+    admin = client_for("boss@unicommerce.com", "Boss")
+    member = client_for("member2@unicommerce.com")
+    assert member.get("/api/admin/tools").status_code == 403
+    data = admin.get("/api/admin/tools").json()
+    ids = {m["id"] for m in data["modelOptions"]}
+    assert {"claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5"} == ids
+    sonic = next(t for t in data["tools"] if t["id"] == "sonic")
+    assert sonic["recommendedModel"] == "claude-sonnet-5-5"
+    assert admin.put("/api/admin/tools/sonic/model", json={"model": "gpt-4"}).status_code == 400
+    r = admin.put("/api/admin/tools/sonic/model", json={"model": "claude-opus-5-5"})
+    assert r.json()["changed"] is True
+    assert admin.put("/api/admin/tools/sonic/model", json={"model": "claude-opus-5-5"}).json()["changed"] is False
+    hist = admin.get("/api/admin/tools/history").json()
+    assert hist[0]["toolId"] == "sonic" and hist[0]["from"] == "claude-sonnet-5-5" and hist[0]["to"] == "claude-opus-5-5"
+    assert hist[0]["user"]["name"] == "Boss"
+    # the next run uses the admin's choice
+    cid = admin.post("/api/conversations", json={"skillId": "sonic", "text": "Run on CR-9"}).json()["id"]
+    wait_run(admin, cid)
+    argv = [json.loads(l) for l in Path(env / "argv.jsonl").read_text().splitlines()][-1]["argv"]
+    assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
+    skills = {s["id"]: s for s in admin.get("/api/skills").json()}
+    assert skills["sonic"]["model"] == "claude-opus-5-5"
+    admin.put("/api/admin/tools/sonic/model", json={"model": "claude-sonnet-5-5"})       # restore for other tests

@@ -11,3 +11,4 @@ mcp>=1.2,<2
 openpyxl>=3.1,<4
 certifi>=2024.2
 pytest>=8,<9
+html2text>=2024.2.26

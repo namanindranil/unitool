@@ -1,0 +1,23 @@
+# Tool = MCP servers + one or more skills.
+id: qna
+name: Info Lookup
+mark: QA
+description: Ask anything about Uniware features, processes, APIs, past tickets and decisions. Answers come from the knowledge base (support portal, API docs, learned facts), Confluence and Jira, with sources.
+everyone: true                # available to every signed-in user, whatever their role
+skills:
+  - name: qna
+    path: ${PLAYBOOKS_DIR}/qna
+model: claude-haiku-5-5
+recommended_model: claude-haiku-5-5   # retrieval and summarising: the cheapest model is enough
+effort: low
+repos: []
+mcp_servers: []
+mcp_tools: []
+atlassian_read: true          # Jira and Confluence read tools
+knowledge: read               # may search the knowledge base, never save to it
+attachments: false
+proposals: []                 # read only: no Jira comments
+starter_prompts:
+  - How do I configure auto-allocation of shipping providers?
+  - Which API creates a sale order, and what fields are mandatory?
+  - Has the picklist putback issue been reported in Jira?

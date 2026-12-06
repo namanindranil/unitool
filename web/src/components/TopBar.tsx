@@ -12,6 +12,7 @@ const Icons = {
   usage: <svg {...ic}><path d="M4 20V10M10 20V4M16 20v-7M22 20H2" /></svg>,
   graph: <svg {...ic}><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="7" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M8.3 7l7.2.2M7.2 8.2l3.7 7.6M16.9 9.3l-3.8 6.5" /></svg>,
   audit: <svg {...ic}><path d="M8 4h11v16H8zM5 7v13h11M11 9h5M11 13h5" /></svg>,
+  tools: <svg {...ic}><path d="M14.5 6.5a4 4 0 0 0-5.3 5.2L4 17l3 3 5.3-5.2a4 4 0 0 0 5.2-5.3l-2.4 2.4-2.6-.6-.6-2.6z" /></svg>,
 };
 
 export function Header({ me }: { me: Me }) {
@@ -43,7 +44,7 @@ export function InfoBar() {
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 11v6M12 7.5v.5" /></svg>
         Information
       </span>
-      <span className="ut-info-text">Ask a skill about any CR or Kapture ticket. Every Jira write waits for your approval.</span>
+      <span className="ut-info-text">Ask a tool about any CR or Kapture ticket. Every Jira write waits for your approval.</span>
       <button className="ut-info-close" aria-label="Dismiss" onClick={() => { setHidden(true); try { localStorage.setItem(key, "1"); } catch { /* private window */ } }}>
         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18" /></svg>
       </button>
@@ -58,6 +59,7 @@ export function Rail({ me, path }: { me: Me; path: string }) {
   ];
   const admin = me.isAdmin ? [
     { to: "/admin/users", label: "Users and access", icon: Icons.users, active: path.startsWith("/admin/users") || path === "/admin" },
+    { to: "/admin/tools", label: "Tools and models", icon: Icons.tools, active: path.startsWith("/admin/tools") },
     { to: "/admin/usage", label: "Usage and cost", icon: Icons.usage, active: path.startsWith("/admin/usage") },
     { to: "/admin/knowledge", label: "Knowledge", icon: Icons.graph, active: path.startsWith("/admin/knowledge") },
     { to: "/admin/audit", label: "Audit log", icon: Icons.audit, active: path.startsWith("/admin/audit") },

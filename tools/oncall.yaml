@@ -1,14 +1,20 @@
+# Tool = MCP servers + one or more skills.
 id: oncall
 name: On-call debug
 mark: OC
 description: Debug a production issue from a Kapture ticket using logs, replica data and code, and draft the reply or a Jira bug.
-entry: ${PLAYBOOKS_DIR}/oncall/debug-oncall/SKILL.md
-skill_dir: ${PLAYBOOKS_DIR}/oncall
+skills:                       # one or more skill playbooks, appended to the system prompt in order
+  - name: debug-oncall
+    path: ${PLAYBOOKS_DIR}/oncall/debug-oncall
+  - name: production-server-debug
+    path: ${PLAYBOOKS_DIR}/oncall/production-server-debug
+files_dir: ${PLAYBOOKS_DIR}/oncall   # the skills link to each other's files inside this folder
 model: claude-sonnet-5-5
+recommended_model: claude-sonnet-5-5   # code tracing, data checks and judgment across several sources
 effort: medium
 repos: [uniware]
 mcp_servers: [mysql-agent, unitrail, kapture]   # kibana left out: its execute_kb_api can write
-tools:
+mcp_tools:                    # exact MCP tool names this tool may call
   - mcp__mysql-agent__list_catalog_servers
   - mcp__mysql-agent__connect_mysql
   - mcp__mysql-agent__execute_query

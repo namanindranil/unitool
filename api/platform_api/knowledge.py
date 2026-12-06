@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from platform_api.db import KbFact, KbLink, KbNote, RunEvent, now
 
 NOTE_TYPES = {"code_component", "table", "setting", "flow", "lesson", "ticket", "incident_pattern", "tenant", "domain",
-              "server", "runbook", "topic"}
+              "server", "runbook", "topic", "doc"}
 CODE_NOTE_TYPES = {"code_component", "table", "setting", "flow", "lesson"}
 BUSINESS_NOTE_TYPES = {"ticket", "incident_pattern", "lesson", "flow", "setting", "code_component", "runbook", "domain"}
 JIRA_KEY = re.compile(r"\b([A-Z][A-Z0-9]{1,9}-\d{1,7})\b")
@@ -282,7 +282,7 @@ def index_note(db: Session, note: KbNote) -> None:
         select(KbFact).where(KbFact.note_id == note.id, KbFact.status.in_(["active", "stale"]))))
     db.execute(text("DELETE FROM kb_fts WHERE slug = :s"), {"s": note.slug})
     db.execute(text("INSERT INTO kb_fts(slug, title, content) VALUES (:s, :t, :c)"),
-               {"s": note.slug, "t": note.title, "c": f"{note.summary} {note.body[:4000]} {facts}"})
+               {"s": note.slug, "t": note.title, "c": f"{note.summary} {note.body[:40000 if note.type == 'doc' else 4000]} {facts}"})
 
 
 def search(db: Session, query: str, limit: int = 5, types: list[str] | None = None) -> list[KbNote]:

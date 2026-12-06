@@ -191,3 +191,16 @@ def test_admin_kb_endpoints_and_seed(client_for, env):
     r = admin.get("/api/admin/kb/export?fmt=obsidian")
     assert r.status_code == 200 and r.headers["content-type"] == "application/zip"
     assert admin.post("/api/admin/kb/import-seed").json()["notes"] == 0      # idempotent
+
+
+def test_docsites_sidebar_and_markdown():
+    from platform_api import docsites
+    html_ = ('<button aria-controls="section_1" class="x"><div class="y">Marketplace Integration<svg></svg></div></button>'
+             '<ul id="section_1"><li><a href="/docs/mp-overview.html"><span>Basic Overview</span></a></li>'
+             '<li><a href="/docs/authentication.html"><span class="m">GET</span><span>Get Authentication</span></a></li></ul>')
+    sec = docsites.sidebar_sections(html_)
+    assert sec["https://documentation.unicommerce.com/docs/mp-overview.html"] == ("Marketplace Integration", "Basic Overview")
+    assert sec["https://documentation.unicommerce.com/docs/authentication.html"][1] == "Get Authentication"
+    md = docsites._md('<h2 id="a"><a href="#a" class="anchor"></a>Brief</h2><p>Hello <b>World</b></p><ul><li>one</li></ul>')
+    assert "## Brief" in md and "**World**" in md and "* one" in md
+    assert docsites._slug_for("https://support.unicommerce.com/index.php/knowledge-base/po-edit/", "support") == "doc/support/po-edit"

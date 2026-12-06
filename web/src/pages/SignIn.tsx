@@ -21,7 +21,7 @@ export function SignIn() {
         </div>
         <div>
           <h1 className="h1">Sign in</h1>
-          <p className="lead">Chat with the skills your team uses for CRs and on-call. You see only the skills your admin has given you.</p>
+          <p className="lead">Chat with the tools your team uses for CRs and on-call. You see only the tools your admin has given you.</p>
         </div>
         {cfg?.google && (
           <a className="btn-google" href="/auth/login">
@@ -49,7 +49,7 @@ export function SignIn() {
           </form>
         )}
         {(error || err) && <div className="note note-danger">{error || err}</div>}
-        <div className="note note-info"><Info size={16} color="#1f87c2" /><span>Only @{cfg?.domain ?? "unicommerce.com"} accounts can sign in. New users get no skills until an admin assigns a role.</span></div>
+        <div className="note note-info"><Info size={16} color="#1f87c2" /><span>Only @{cfg?.domain ?? "unicommerce.com"} accounts can sign in. New users get no tools until an admin assigns a role.</span></div>
       </main>
     </div>
   );

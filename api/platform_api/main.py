@@ -25,11 +25,14 @@ from platform_api.config import get_settings
 from platform_api.db import (AccessRequest, Audit, Conversation, JiraCredential, KaptureCredential, Message, Proposal,
                              Role, RoleSkill, Run, RunEvent, SessionLocal, User, UserSkill, audit, init_db, now)
 from platform_api import kapture as kapture_api
+from platform_api import rbac
 from platform_api.rbac import allowed_skill_ids, current_user, get_db, require_admin, require_skill
+from platform_api.db import ToolSetting, ToolSettingChange
+from platform_api.tools import MODEL_IDS, MODEL_OPTIONS
 from platform_api.repos import load_repos, status as repo_status
 from platform_api.runner import title_from
 from platform_api.security import Vault
-from platform_api.skills import load_skills
+from platform_api.tools import load_tools
 from platform_api.worker import RUN_TOKENS, Worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -40,7 +43,9 @@ S = get_settings()
 async def lifespan(app: FastAPI):
     S.data_dir.mkdir(parents=True, exist_ok=True)
     init_db(S.database_url)
-    app.state.skills = load_skills(S)
+    app.state.skills = load_tools(S)
+    rbac.EVERYONE.clear()
+    rbac.EVERYONE.update(t.id for t in app.state.skills.values() if t.everyone)
     app.state.repos = load_repos(S)
     app.state.vault = Vault(S.enc_key)
     app.state.worker = Worker(S, app.state.skills, app.state.repos)
@@ -116,13 +121,15 @@ def skills(request: Request, user: User = Depends(current_user), db: Session = D
     mine = set(allowed_skill_ids(user, list(all_skills)))
     pending = {r.skill_id for r in db.scalars(select(AccessRequest).where(AccessRequest.user_id == user.id,
                                                                           AccessRequest.status == "pending"))}
-    return [{**sk.public(), "granted": sk.id in mine, "requested": sk.id in pending} for sk in all_skills.values()]
+    models = {r.tool_id: r.model for r in db.scalars(select(ToolSetting))}
+    return [{**sk.public(), "model": models.get(sk.id, sk.model), "granted": sk.id in mine, "requested": sk.id in pending}
+            for sk in all_skills.values()]
 
 
 @app.post("/api/skills/{skill_id}/request")
 def request_access(skill_id: str, request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     if skill_id not in request.app.state.skills:
-        raise HTTPException(404, "Unknown skill")
+        raise HTTPException(404, "Unknown tool")
     if skill_id in allowed_skill_ids(user, list(request.app.state.skills)):
         return {"ok": True, "granted": True}
     exists = db.scalar(select(AccessRequest).where(AccessRequest.user_id == user.id, AccessRequest.skill_id == skill_id,
@@ -174,7 +181,7 @@ def create_conversation(body: NewConversation, request: Request, user: User = De
                         db: Session = Depends(get_db)):
     require_skill(request, user, body.skillId)
     if not request.app.state.skills[body.skillId].available:
-        raise HTTPException(503, "This skill's playbook file is missing on the server")
+        raise HTTPException(503, "One of this tool's skill files is missing on the server")
     conv = Conversation(user_id=user.id, skill_id=body.skillId, title=title_from(body.text))
     db.add(conv)
     db.flush()
@@ -713,7 +720,8 @@ def internal_kb_get(body: KbGetIn, request: Request, db: Session = Depends(get_d
     audit(db, "kb_lookup", user_id=ctx.user_id, skill_id=ctx.skill_id, target=body.title[:200],
           outcome="1" if note else "0", run=ctx.run_id)
     db.commit()
-    return {"text": kb.render(db, note, max_facts=20, body_chars=3000) if note else f"No note titled {body.title!r}."}
+    chars = 14000 if note is not None and note.type == "doc" else 3000
+    return {"text": kb.render(db, note, max_facts=20, body_chars=chars) if note else f"No note titled {body.title!r}."}
 
 
 @app.post("/internal/kb/propose", include_in_schema=False)
@@ -731,6 +739,80 @@ def internal_kb_propose(body: KbProposeIn, request: Request, db: Session = Depen
           source=body.source[:200], run=ctx.run_id)
     db.commit()
     return {"text": res["message"], **res}
+
+
+# ---------- tools: model per tool (admin) ----------
+
+class ToolModelIn(BaseModel):
+    model: str
+
+
+def _tool_admin_out(t, models: dict) -> dict:
+    return {**t.public(), "model": models.get(t.id, t.model), "manifestModel": t.model,
+            "overridden": t.id in models}
+
+
+@app.get("/api/admin/tools")
+def admin_tools(request: Request, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    models = {r.tool_id: r.model for r in db.scalars(select(ToolSetting))}
+    return {"tools": [_tool_admin_out(t, models) for t in request.app.state.skills.values()],
+            "modelOptions": MODEL_OPTIONS}
+
+
+@app.put("/api/admin/tools/{tool_id}/model")
+def admin_set_tool_model(tool_id: str, body: ToolModelIn, request: Request, admin: User = Depends(require_admin),
+                         db: Session = Depends(get_db)):
+    tool = request.app.state.skills.get(tool_id)
+    if tool is None:
+        raise HTTPException(404, "Unknown tool")
+    if body.model not in MODEL_IDS:
+        raise HTTPException(400, f"Model must be one of {sorted(MODEL_IDS)}")
+    row = db.get(ToolSetting, tool_id)
+    old = row.model if row else tool.model
+    if old == body.model:
+        return {"ok": True, "model": old, "changed": False}
+    if row is None:
+        row = ToolSetting(tool_id=tool_id, model=body.model)
+        db.add(row)
+    row.model, row.updated_by, row.updated_at = body.model, admin.id, now()
+    db.add(ToolSettingChange(tool_id=tool_id, field="model", old_value=old, new_value=body.model, user_id=admin.id))
+    audit(db, "tool_model_changed", user_id=admin.id, skill_id=tool_id, target=tool.name, outcome="ok",
+          old=old, new=body.model)
+    db.commit()
+    return {"ok": True, "model": body.model, "changed": True}
+
+
+@app.get("/api/admin/tools/history")
+def admin_tool_history(request: Request, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    users = {u.id: u for u in db.scalars(select(User))}
+    tools = request.app.state.skills
+    rows = db.scalars(select(ToolSettingChange).order_by(ToolSettingChange.id.desc()).limit(200))
+    return [{"id": r.id, "at": _iso(r.at), "toolId": r.tool_id, "tool": tools[r.tool_id].name if r.tool_id in tools else r.tool_id,
+             "field": r.field, "from": r.old_value, "to": r.new_value,
+             "user": {"id": r.user_id, "name": users[r.user_id].name, "email": users[r.user_id].email} if r.user_id in users else None}
+            for r in rows]
+
+
+# ---------- knowledge base: help-site import (admin) ----------
+
+@app.post("/api/admin/kb/import-sites")
+def admin_kb_import_sites(admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from platform_api import docsites
+    if docsites.PROGRESS.state == "running":
+        return docsites.PROGRESS.as_dict()
+    audit(db, "kb_sites_import", user_id=admin.id, outcome="started")
+    db.commit()
+    import threading
+    threading.Thread(target=docsites.run_import, args=(SessionLocal,), name="docsites-import", daemon=True).start()
+    import time as _t
+    _t.sleep(0.2)
+    return docsites.PROGRESS.as_dict()
+
+
+@app.get("/api/admin/kb/import-sites")
+def admin_kb_import_sites_status(_: User = Depends(require_admin)):
+    from platform_api import docsites
+    return docsites.PROGRESS.as_dict()
 
 
 # ---------- knowledge base: admin ----------

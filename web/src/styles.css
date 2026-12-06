@@ -347,3 +347,8 @@ button { font-family: inherit; }
 
 .conn-row-sep { border-top: 1px solid var(--border); }
 .conn-icon.kapture { background: #fff3e0; color: #8a5a00; }
+
+.model-cell { min-width: 300px; }
+.model-select { width: 100%; }
+.tool-desc { max-width: 320px; margin-top: 4px; }
+.model-notes { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 4px; font-size: 13px; color: var(--text-2); }
