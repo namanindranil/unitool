@@ -11,7 +11,6 @@ flowchart TB
   subgraph entry["Entry"]
     DebugOncall["/debugOncall UC…<br/>skills/debug-oncall"]
     OpsBrief["/ops-brief WMS|OMS<br/>ops-brief"]
-    UI["on-call-workflow.html<br/>Phase 1 fallback · Phase 5 feedback"]
     Chat["Cursor chat<br/>debug on-call"]
   end
 
@@ -21,7 +20,6 @@ flowchart TB
     Route["Workflow routing<br/>Read manifest.yaml once"]
     P3["Phase 3 — Debug flow"]
     P4["Phase 4 — RCA · workaround · Jira Bug"]
-    P5["Phase 5 — Kapture feedback → SeaTable"]
   end
 
   subgraph registry["Registry"]
@@ -48,7 +46,6 @@ flowchart TB
 
   DebugOncall --> P1
   OpsBrief -.->|"read-only queue snapshot"| DebugOncall
-  UI --> P1
   Chat --> P1
   P1 --> P2
   P2 --> Route
@@ -65,8 +62,6 @@ flowchart TB
   JiraRef -.-> P4
   JiraRef -.-> Specialized
   P3 --> P4
-  P4 --> P5
-  P5 --> Kapture
   Manifest --> Validate
   Eval --> Validate
   Specialized --> Validate
@@ -91,27 +86,24 @@ flowchart TB
 | [shared/jira-issue-filing.md](shared/jira-issue-filing.md) | Kapture queue → WMS/OMS label, Uniware (`UN`) Bug search/create via Atlassian MCP |
 | [workflows/eval/cases.yaml](workflows/eval/cases.yaml) | Symptom → expected `id` for routing checks |
 | [scripts/validate_workflows.py](scripts/validate_workflows.py) | CI-friendly manifest + playbook structure checks |
-| [on-call-workflow.html](on-call-workflow.html) | Phase 1 intake + Phase 5 feedback |
-| `kapture_*.py` | Kapture notes + SeaTable bridges |
 | [../ops-brief/SKILL.md](../ops-brief/SKILL.md) | **`/ops-brief`** — pending queue snapshot + multi-select debug launch |
 | [../ops-brief/ops-brief-launch.md](../ops-brief/ops-brief-launch.md) | Ticket picker (AskQuestion) + parallel `/debugOncall` sessions |
 
-**Authoritative workflow:** `SKILL.md` wins if HTML phase text drifts. Sub-skills never override parent phase gates, `Executed → Output → Analysis` order, MySQL read-only policy, or Jira approval rules.
+**Authoritative workflow:** `SKILL.md`. Sub-skills never override parent phase gates, `Executed → Output → Analysis` order, MySQL read-only policy, or Jira approval rules.
 
 ## Prerequisites
 
 - Cursor with MCP: `user-mysql-agent`, Atlassian (`plugin-atlassian-atlassian` — Jira Bug filing on Uniware/`UN`), `user-unitrail` (production logs via Loki)
-- Python 3.10+
-- SeaTable feedback: `SEATABLE_USERNAME`, `SEATABLE_PASSWORD` in env
+- In Unitool: the Kapture MCP uses the credentials each user connects on the Connections page
 
 ## Quick start
 
 1. Queue snapshot: **`/ops-brief WMS`** or **`/ops-brief OMS`** — pending tickets table, then **multi-select picker** to launch one debug session per ticket
 2. Phase 1: **`/debugOncall UC958633`** in Cursor (Kapture MCP intake → production-server-debug Phase 1 in chat)
-2. Fallback Phase 1: [on-call-workflow.html](on-call-workflow.html) + local notes bridge, or `debug on-call` with pasted context
+2. Fallback Phase 1: `debug on-call` with pasted context
 3. Phase 2: confirm API/workflow + failure-class
 4. Phase 3: agent routes via `workflows/manifest.yaml` → reads **one** `WORKFLOW.md`
-5. Phase 4–5: RCA, Jira Bug draft (create after approval), SeaTable feedback
+5. Phase 4: RCA, Jira Bug draft (create after approval)
 
 ## Adding a sub-skill
 
@@ -219,7 +211,6 @@ Fix any `ERROR:` lines before merging. `WARN eval:` means keywords may not subst
 - New root cause or query chain discovered on-call
 - Trigger phrases/APIs missing → ticket routed to `_generic` repeatedly
 - SQL moved or table renamed (update `*.sql` + step references)
-- Phase 5 **Improvement Needed** feedback naming a gap in a specific playbook
 
 ### What to change (by file)
 
@@ -260,13 +251,12 @@ Eval cases: [workflows/eval/cases.yaml](workflows/eval/cases.yaml).
 
 ## Sub-skill candidates
 
-Review Phase 5 SeaTable **Improvement Needed** comments and incidents that stayed on `_generic` — then follow [Adding a sub-skill](#adding-a-sub-skill) to create `workflows/<id>/`.
+Review incidents that stayed on `_generic` — then follow [Adding a sub-skill](#adding-a-sub-skill) to create `workflows/<id>/`.
 
 ## Security
 
 - DB: read-only by default ([mysql-scoping.md](shared/mysql-scoping.md))
 - No secrets in commits; `.gitignore` covers cookies and `__pycache__`
-- SeaTable credentials: env only (`kapture_feedback_seatable.py`)
 
 ## MCP (agentic chat)
 
@@ -279,25 +269,6 @@ Review Phase 5 SeaTable **Improvement Needed** comments and incidents that staye
 
 Procedure: [shared/unitrail-logs.md](shared/unitrail-logs.md) — **Logs fetch details** intake panel, arg mapping, structured output.
 
-### Kapture feedback (`user-kapture-feedback`)
-
-SeaTable feedback from Cursor chat via **`kapture-feedback`** MCP server ([kapture_feedback_mcp_server.py](kapture_feedback_mcp_server.py)):
-
-| Tool | Purpose |
-|------|---------|
-| `submit_kapture_feedback` | Phase 5 — append row to **Tickets-Data** (chat: `submitFeedback` / `submitFeedbackToSeaTable` → [submit-feedback-seatable skill](../submit-feedback-seatable/SKILL.md)) |
-| `record_kapture_initial_analysis` | Optional intake audit (**Ticket-Initial-Analysis-Data**) |
-
-**Setup:**
-
-```bash
-pip3 install -r requirements-mcp.txt
-```
-
-Add to `~/.cursor/mcp.json` (see [mcp.example.json](mcp.example.json)). Reload MCP in Cursor. Server id in chat: **`user-kapture-feedback`**.
-
-Set `SEATABLE_USERNAME` and `SEATABLE_PASSWORD` in MCP `env` (or rely on script defaults).
-
 ### Atlassian (`plugin-atlassian-atlassian`) — Jira Bug filing
 
 | Tool | Purpose |
@@ -309,11 +280,3 @@ Set `SEATABLE_USERNAME` and `SEATABLE_PASSWORD` in MCP `env` (or rely on script 
 
 Procedure: [shared/jira-issue-filing.md](shared/jira-issue-filing.md).
 
-## Optional bridges
-
-```bash
-python3 kapture_ticket_notes.py --serve   # :8765 notes + feedback
-python3 kapture_feedback_seatable.py --serve  # :8767 feedback only
-```
-
-Set `SEATABLE_USERNAME` and `SEATABLE_PASSWORD` before serving.

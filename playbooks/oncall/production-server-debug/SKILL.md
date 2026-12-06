@@ -7,14 +7,9 @@ description: >-
   read-only MySQL via MCP with shared results for user validation, then RCA plus client
   unblocking (including optional DB update references and implications), workaround,
   and a Jira Bug draft (project Uniware / UN; WMS/OMS label from Kapture queue; Kapture, logs, queries +
-  output in description; per-field human approval before createJiraIssue). After
-  a Kapture ticket is analyzed completely, collect **quality of analysis** feedback
-  (Satisfied or Improvement Needed + comments) and append to the SeaTable **Kapture -
-  AI** table using [kapture_feedback_seatable.py](kapture_feedback_seatable.py) (shared
-  SeaTable login via env `SEATABLE_USERNAME` / `SEATABLE_PASSWORD`; workspace/dtable via env). Workflow playbooks under `workflows/` load on-demand via [manifest.yaml](workflows/manifest.yaml). Keep
+  output in description; per-field human approval before createJiraIssue). Workflow playbooks under `workflows/` load on-demand via [manifest.yaml](workflows/manifest.yaml). Keep
   debugging phases 2–4 in chat with explicit continue/deeper choices; primary intake
-  via /debugOncall (see skills/debug-oncall); on-call-workflow.html as optional
-  fallback for Phase 1 and Phase 5 feedback. Concise,
+  via /debugOncall (see skills/debug-oncall). Concise,
   data-driven outputs by default. Use for debug on-call, on-call debug, prod on-call, production incidents,
   tenant DB checks, log-driven RCA; halt if the user introduces conflicting context
   mid-session.
@@ -32,14 +27,6 @@ The user can also **force** this workflow by saying **debug on-call**, **on-call
 
 **Password login, no auth prompt:** `user-kapture`, `user-mysql-agent`, and `user-unitrail` already log in with saved passwords. **Never** call `mcp_auth` on them and **never** ask the user to authenticate, even if status is `needsAuth` or `error`. Details: [shared/credentialed-mcp.md](shared/credentialed-mcp.md).
 
-**Companion UI (optional fallback):** Structured intake + final feedback when MCP or attachments fail — open locally: [on-call-workflow.html](on-call-workflow.html) (double-click or serve the folder; works offline except optional web fonts).
-
-**HTML workflow:**
-- **Only Phase 1 and Phase 5 are visible in HTML.**
-- Phase 1 is a **fallback** to generate the first debug prompt and paste it into Cursor chat when `/debugOncall` is not used.
-- Phases 2–4 run **entirely inside chat** (no phase-wise copy/paste back into HTML, no phase JSON handoff).
-- Phase 5 remains the end-of-debugging feedback capture for SeaTable.
-
 For every in-chat phase loop (1–4), keep this interaction pattern:
 1. Start with **one line**: what this phase is doing now.
 2. Do the analysis / evidence gathering (tools if needed).
@@ -54,12 +41,12 @@ When offering next actions in chat, present selectable paths (checkbox-style sel
 - Find/analyze code path
 - Reference similar Jira Bugs (Uniware / UN)
 - Give more logs and details for deeper analysis
-- Finish debugging (only when evidence suggests the investigation can be closed and moved to Phase 5 feedback)
+- Finish debugging (only when evidence suggests the investigation can be closed)
 - Escalation / handoff (blocked on access, deploy, or another team — templated summary for human handoff)
 
 Use Cursor `AskQuestion` for option-selection — **at most one `AskQuestion` call per assistant turn** (multiple panels = bug).  
 - Use `allow_multiple: true` (checkbox-style) for next-step options.  
-- **Every** request for user input during ticket analysis (next steps, workflow confirmation, missing environment fields, logs intake, Jira field approval, Phase 5 feedback) goes through the selector panel — never a plain text list of choices.
+- **Every** request for user input during ticket analysis (next steps, workflow confirmation, missing environment fields, logs intake, Jira field approval) goes through the selector panel — never a plain text list of choices.
 - **Isolation rule:** `AskQuestion` must be the **only tool call in its message**. Never put it in the same parallel tool batch as `Read` / `Grep` / `CallMcpTool` / `Shell` — batched panels fail to render and silently degrade to text.
 - If the call fails, **retry once in the next turn as an isolated call**. Only after that retry fails, use a numbered list and state in one line that the selector was unavailable.
 
@@ -115,7 +102,7 @@ Start substantive replies with a one-line header when context exists: `Incident:
 
 User typically invokes **`/debugOncall <KaptureId>`** (notes and context pre-fetched via Kapture MCP) or says **debug on-call** and provides:
 
-- **Kapture ticket id** (when known — required for Phase 5 feedback)
+- **Kapture ticket id** (when known)
 - **Tenant** (and facility/channel if relevant)
 - **Server** (environment nickname / catalog name)
 - **Long text**: logs, screenshots-as-text, steps, errors, IDs (from Kapture notes and/or attachments when using debug-oncall)
@@ -165,7 +152,7 @@ After Phase 2 confirmation, before deep Phase 3:
 2. **Semantic match** (LLM judgment; `keywords`/`apis`/`entities` are seeds, not substring-only): score +2 keyword fit, +3 confirmed API, +1 entity IDs present, +2 `class` aligns with failure-class.
 3. **Activate:** highest score ≥ 3 → `Read` that playbook’s `WORKFLOW.md` (**one at a time**). Tie or low confidence → `AskQuestion` (playbook vs `_generic`). No match → [workflows/_generic/WORKFLOW.md](workflows/_generic/WORKFLOW.md).
 4. **Sequential / re-route:** if evidence shifts domain (e.g. cancel blocked by inventory), activate a second playbook after the first; re-read manifest only on scope switch.
-5. Interleave playbook steps with generic Phase 3 (code, logs); playbooks add SQL/commands only — never override phase gates, `Step summary`, or Jira filing / Phase 5 rules.
+5. Interleave playbook steps with generic Phase 3 (code, logs); playbooks add SQL/commands only — never override phase gates, `Step summary`, or Jira filing rules.
 
 ---
 
@@ -208,45 +195,10 @@ When root cause is sufficiently clear:
    - If no issue is needed (resolved by config, duplicate Jira Bug), say so and skip the draft.
 4. Offer checkbox-style next-step choices (refine RCA / refine workaround / deepen SQL evidence / deepen code evidence / finalize Jira draft / create Jira Bug after approval / ask for more logs).
 
-**Phase end (required):** Executed → Output → Analysis → Step summary → **one** AskQuestion (refine RCA/Jira / more evidence / finish → Phase 5).
+**Phase end (required):** Executed → Output → Analysis → Step summary → **one** AskQuestion (refine RCA/Jira / more evidence / finish).
 
 ---
 
-### Phase 5 — Kapture: quality of analysis (after analysis is complete)
-
-**When this applies:** The intake or workflow references a **Kapture ticket** and the investigation for that ticket is **complete** (RCA / workaround / Jira draft or explicit conclusion delivered; same scope as the main on-call, not a mid-Phase partial reply). **If there is no Kapture id for this session**, skip Phase 5.
-
-**What to do:**
-
-**Preferred (agentic chat):** User invokes **`submitFeedbackToSeaTable`**, **`submitFeedback`**, or slash variants (`/submitFeedbackToSeaTable`, `/submitFeedback`) → follow [submit-feedback-seatable/SKILL.md](../submit-feedback-seatable/SKILL.md): resolve ticket id from context, **`AskQuestion`** panel (Satisfied / Needs Improvement + optional comment via Other text box), then MCP **`submit_kapture_feedback`** on **`user-kapture-feedback`**. **User** column = **`git config user.name`** on MCP host; **Tokens Used** = **`NA`**.
-
-**Fallback (browser):** **[on-call-workflow.html](on-call-workflow.html)** Phase 5 (or the **Complete Debugging** floating control): choose Satisfied / Improvement needed, enter comments, run `python3 kapture_feedback_seatable.py --serve` locally, then **Submit feedback to SeaTable** (browser POST → localhost bridge → SeaTable).
-
-1. **Ask for feedback in chat** when the HTML flow is not used—compact prompt, for example:
-   - *How was the quality of this analysis for Kapture ticket `<id>`?*
-   - **Feedback (choose one):** `Satisfied` or `Improvement needed`
-   - **Comments (optional / encouraged):** free text for what helped or what to improve
-
-2. **“User” column:** The script defaults to **`git config user.name`**, then legacy fallbacks (`SEATABLE_USER_EMAIL`, `git config user.email`). Override with `--user` only when necessary. Do **not** fabricate identity.
-
-3. **Record to SeaTable (append row in table `Kapture - AI`):** Prefer MCP **`submit_kapture_feedback`** (`user-kapture-feedback`). CLI/HTTP fallbacks: [kapture_feedback_seatable.py](kapture_feedback_seatable.py) — **not** a raw `curl` with a password in the command line (shell history and logs risk).
-
-   - MCP: `submit_kapture_feedback` with `ticket_id`, `feedback`, optional `comments`, `tokens`, `time_taken`, `user`. Server entry: [mcp.example.json](mcp.example.json).
-   - Script: [kapture_feedback_seatable.py](kapture_feedback_seatable.py) — CLI append **or** **`--serve`** (default `127.0.0.1:8767`) so the HTML form can POST JSON to `/feedback`.  
-   - **Required env:** `SEATABLE_USERNAME`, `SEATABLE_PASSWORD`. Optional: `SEATABLE_WORKSPACE_ID` (default `104628`), `SEATABLE_DTABLE_NAME` (default `Kapture - AI`).  
-   - **Optional env:** `SEATABLE_API_HOST` (default `https://cloud.seatable.io`), `SEATABLE_KAPTURE_TABLE` (default `Kapture - AI` for the table name inside the base), `SEATABLE_TOTP` if 2FA is on, `SEATABLE_USER_EMAIL` to set the `User` column, `SEATABLE_API_GATEWAY` if a non-default gateway is required.  
-   - **CLI example:**  
-     `python3 kapture_feedback_seatable.py --ticket-id "<KaptureId>" --feedback "Satisfied" --comments "…"` (tokens default to **NA** if omitted)  
-   - **Bridge for the HTML page:** Use the same local server as Kapture **Fetch notes**:  
-     `python3 kapture_ticket_notes.py --serve` (listens on `127.0.0.1:8765`; exposes `GET /notes` and **`POST /feedback`** for Phase 5). Alternatively `python3 kapture_feedback_seatable.py --serve` on port 8767 if you only need feedback.  
-   - `Feedback` must be exactly one of: **`Satisfied`** or **`Improvement Needed`** (the script enforces the two allowed values; use `Improvement Needed` if the user said “improvement needed” with different casing — normalize to this exact label).  
-   - If SeaTable request fails, show the user the error (no password echo). They can fix env / base name / column names to match the base. Column names expected in the table: `Ticket Id`, `User`, `Feedback`, `Comments`, `Tokens Used`, `Time Taken` (per SeaTable’s “column names in API” rule; rename columns in the base to match or adjust the script in a follow-up if your base differs).
-
-4. If the user declines to give feedback, **do not** run the script; close politely.
-
-**Auth flow note:** Account token → base access token → append row. **Do not** echo credentials in chat.
-
----
 
 ## Code lookup
 
@@ -349,4 +301,4 @@ On failure: **`unitrail_status`** → retry **`unitrail_query_logs` once**. If s
 ## Playbook lifecycle
 
 - Add playbooks: copy `workflows/_template`, edit `WORKFLOW.md`, register in [manifest.yaml](workflows/manifest.yaml), run `python3 scripts/validate_workflows.py`.
-- Mine Phase 5 SeaTable **Improvement Needed** + repeated `_generic` paths for new playbook candidates.
+- Mine repeated `_generic` paths for new playbook candidates.

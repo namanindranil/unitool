@@ -15,4 +15,4 @@ Use with `_generic` workflow and Phase 2 identification. Expand via new playbook
 
 **Code layering:** Controller → Handler → Service → DAO service → DAO.
 
-**Playbook candidates:** Repeated generic-path symptoms + Phase 5 SeaTable "Improvement Needed" comments → propose new `workflows/<id>/` entry.
+**Playbook candidates:** Repeated generic-path symptoms → propose new `workflows/<id>/` entry.

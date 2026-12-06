@@ -79,6 +79,16 @@ class JiraCredential(Base):
     verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
+class KaptureCredential(Base):
+    """A user's own Kapture login, encrypted; runs log in to Kapture as this user."""
+    __tablename__ = "kapture_credentials"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    username: Mapped[str] = mapped_column(String(200))
+    password_enc: Mapped[str] = mapped_column(Text)
+    display_name: Mapped[str] = mapped_column(String(200), default="")
+    verified_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
 class Conversation(Base):
     __tablename__ = "conversations"
     id: Mapped[str] = mapped_column(String(32), primary_key=True, default=new_id)

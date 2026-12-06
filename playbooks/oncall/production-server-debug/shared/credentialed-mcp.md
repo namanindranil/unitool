@@ -32,6 +32,6 @@ If the namespace has no data tools and only `mcp_auth` is listed:
 
 | Server | Fallback |
 |--------|----------|
-| Kapture | From this skill directory: `python3 kapture_ticket_notes.py <ticketId>`. The script logs in with `KAPTURE_PASSWORD` (env, then `config.local.json`, then its built-in employee password). Do not put the password on the command line. |
+| Kapture | Retry the call once. On a login error, ask the user to reconnect Kapture on Unitool's Connections page (their own username and password, stored encrypted). Otherwise accept pasted ticket context. Never ask for or echo a password. |
 | MySQL | Retry `connect_mysql` with `serverName` only so the tunnel file supplies the password. If the process is down, share ready-to-run `SELECT` SQL. Do not collect a password. |
 | Unitrail | Retry `unitrail_query_logs` once. If the process is down, say so and accept pasted logs. Do not open an auth prompt. |

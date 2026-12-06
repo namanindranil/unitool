@@ -1,6 +1,6 @@
 # Kapture intake extraction (for `/debugOncall`)
 
-Parsing rules ported from [on-call-workflow.html](../production-server-debug/on-call-workflow.html). Apply to `kapture_get_notes` MCP JSON.
+Parsing rules (originally from the on-call workflow page). Apply to `kapture_get_notes` MCP JSON.
 
 ## MCP response shape
 
@@ -213,7 +213,7 @@ Follow the **production-server-debug** skill in the new chat-driven flow.
 6. When Tenant + Facility + Server are all known, one AskQuestion (allow_multiple: true) including 'Proceed to Phase 2 (identify workflow)'.
 7. Forbidden: AskQuestion before the full Output summary is in the message; forbidden: 'Presenting findings…' without content above the panel.
 
-Important: phases 2–4 should now run fully in chat. Do not output on-call-workflow phase JSON.
+Important: phases 2–4 should now run fully in chat. Do not output phase JSON.
 ```
 
 ## Ticket id parsing from user input

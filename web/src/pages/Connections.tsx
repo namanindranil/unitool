@@ -7,6 +7,10 @@ type RepoS = { name: string; url: string; branch: string; cloned: boolean; sha?:
 export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<void> }) {
   const [data, setData] = useState<{ shared: Shared[]; repos: RepoS[] } | null>(null);
   const [email, setEmail] = useState(me.email);
+  const [kUser, setKUser] = useState(me.email);
+  const [kPass, setKPass] = useState("");
+  const [kBusy, setKBusy] = useState(false);
+  const [kError, setKError] = useState("");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -52,6 +56,38 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<
               </div>
               {error && <div className="note note-danger">{error}</div>}
               <div><button className="btn btn-primary" type="submit" disabled={busy}>Connect Jira</button></div>
+            </form>
+          )}
+          <div className="conn-row conn-row-sep">
+            <span className="conn-icon kapture" aria-hidden="true">K</span>
+            <div className="grow min0">
+              <div className="strong">Kapture</div>
+              <div className="muted small">{me.kapture.connected ? `Connected as ${me.kapture.displayName} (${me.kapture.username}). On-call runs read Kapture tickets with this login.` : "Needed by On-call debug to read Kapture tickets and notes. Use your own Kapture login."}</div>
+            </div>
+            {me.kapture.connected ? (
+              <>
+                <span className="chip chip-success">Connected</span>
+                <button className="btn btn-tertiary btn-sm" onClick={async () => { await api.del("/api/me/kapture"); await onChange(); }}>Disconnect</button>
+              </>
+            ) : <span className="chip chip-grey">Not connected</span>}
+          </div>
+          {!me.kapture.connected && (
+            <form className="conn-form" onSubmit={async (e) => {
+              e.preventDefault(); setKBusy(true); setKError("");
+              try { await api.put("/api/me/kapture", { username: kUser, password: kPass }); setKPass(""); await onChange(); }
+              catch (x) { setKError((x as Error).message); } finally { setKBusy(false); }
+            }}>
+              <div className="field">
+                <label className="field-label" htmlFor="kap-user">Kapture username</label>
+                <input id="kap-user" className="input" type="text" autoComplete="username" required value={kUser} onChange={(e) => setKUser(e.target.value)} />
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor="kap-pass">Kapture password</label>
+                <input id="kap-pass" className="input" type="password" autoComplete="current-password" required value={kPass} onChange={(e) => setKPass(e.target.value)} />
+                <span className="muted small">Checked by logging in to Kapture, then stored encrypted. Only your own runs use it.</span>
+              </div>
+              {kError && <div className="note note-danger">{kError}</div>}
+              <div><button className="btn btn-primary" type="submit" disabled={kBusy}>{kBusy ? "Checking with Kapture…" : "Connect Kapture"}</button></div>
             </form>
           )}
         </div>

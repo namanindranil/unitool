@@ -8,7 +8,11 @@ from pathlib import Path
 argv = sys.argv[1:]
 log = Path.cwd().parents[2] / "argv.jsonl"   # <tmp>/data/conversations/<id> -> <tmp>/argv.jsonl
 with open(log, "a") as fh:
-    fh.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "env_has_key": "ANTHROPIC_API_KEY" in os.environ}) + "\n")
+    mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text()).get("mcpServers", {})
+    kap = (mcp.get("kapture") or {}).get("env") or {}
+    fh.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "env_has_key": "ANTHROPIC_API_KEY" in os.environ,
+                         "servers": sorted(mcp), "kapture_user": kap.get("KAPTURE_USERNAME"),
+                         "kapture_pw": kap.get("KAPTURE_PASSWORD")}) + "\n")
 prompt = argv[argv.index("-p") + 1]
 
 

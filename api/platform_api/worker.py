@@ -7,7 +7,9 @@ import threading
 import traceback
 
 from platform_api.config import Settings
-from platform_api.db import Conversation, Message, Proposal, Run, RunEvent, SessionLocal, User, audit, now
+from platform_api.db import (Conversation, KaptureCredential, Message, Proposal, Run, RunEvent, SessionLocal, User,
+                             audit, now)
+from platform_api.security import Vault
 from platform_api.repos import Repo
 import secrets
 
@@ -109,11 +111,14 @@ class Worker:
         RUN_TOKENS[token] = knowledge.RunCtx(run_id=run.id, user_id=user.id, conversation_id=conv.id, skill_id=skill.id,
                                              repos={n: self.repos[n] for n in skill.repos},
                                              catalog=set(catalog_server_names()))
+        kcred = db.get(KaptureCredential, user.id) if "kapture" in skill.mcp_servers else None
+        kapture_login = (kcred.username, Vault(self.s.enc_key).open(kcred.password_enc)) if kcred else None
         try:
             known = knowledge.prefetch(db, f"{conv.title}\n{prompt_msg.content}")
             res, shas, files = run_turn(s=self.s, skill=skill, repos=self.repos, workdir=workdir,
                                         prompt=prompt_msg.content, user_name=user.name, user_email=user.email,
-                                        resume=conv.claude_session_id, emit=emit, known=known, run_token=token)
+                                        resume=conv.claude_session_id, emit=emit, known=known, run_token=token,
+                                        kapture_login=kapture_login)
             delta, totals = turn_usage(conv.session_totals or {}, res)
             run.duration_ms = res.duration_ms
             run.cost_usd, run.input_tokens, run.output_tokens = delta["cost"], delta["input"], delta["output"]

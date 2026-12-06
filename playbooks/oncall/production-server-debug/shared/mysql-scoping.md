@@ -71,7 +71,7 @@ After `execute_query`, copy into the parent skill `## Output` in the **assistant
 
 ## PII minimization
 
-Do **not** dump into chat, Jira drafts, or SeaTable:
+Do **not** dump into chat or Jira drafts:
 
 - Customer name, phone, email, full address
 - Payment / bank details

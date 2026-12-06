@@ -39,6 +39,7 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 **Access to company systems**
 - **Shared reads:** Jira, Confluence, replicas, logs, tickets, and platform-managed code clones. Users need no GitHub access.
 - **Writes go out under the user's own account:** a skill can only propose a Jira comment. Unitool posts it with the user's Jira API token, classic or scoped, stored encrypted, after they click Approve.
+- **Kapture under the user's own login:** each user connects Kapture with their username and password. Unitool checks the login against Kapture, stores it encrypted, and starts the Kapture MCP server with it only for that user's runs. The host machine's Kapture credentials are never used.
 
 **Knowledge base**
 - A knowledge graph shared across all chats. Runs look things up before exploring, and save facts they've verified under strict rules. See [Knowledge base](#knowledge-base).
@@ -89,6 +90,7 @@ browser (React) ──POST message──> FastAPI ──queue──> worker thre
 | Jira | No direct writes (comment, edit, transition, create are disallowed). Comments are drafts the user approves; they post under the user's account |
 | Guard hook (`api/platform_api/guard.py`) | Bash only for the Jira attachment download and the converter. MySQL: one read-only statement per call (`SELECT`/`WITH`/`EXPLAIN`/`SHOW`/`DESCRIBE`), connections by catalog `serverName` only, never `readOnly:false`, custom hosts or SSH settings |
 | Access | Every API call checks the user's role and skills; chats and files are visible only to their owner |
+| Credentials | Jira tokens and Kapture passwords are encrypted at rest (Fernet, `ENC_KEY`). The per-run MCP config that carries a Kapture login lives outside the agent's readable folders and is deleted when the run ends |
 | Audit | Runs, drafts, posts, guard blocks, knowledge saves and rejections, access changes |
 
 The MySQL guard is a second line of defence. The replica users should also have SELECT-only grants.
@@ -147,7 +149,7 @@ python3 -c "import secrets;from cryptography.fernet import Fernet;print('SECRET_
 The first run creates `api/.venv`, installs the Python packages, and builds the web app (`web/dist`). Then:
 1. Open http://localhost:8000. Until Google is set up, use the "Local test sign-in" box (`DEV_LOGIN=1`), which only works from the same machine.
 2. On **Admin → Knowledge**, click **Import seed docs**.
-3. On **Connections**, connect your Jira account with an Atlassian API token so the Approve button works.
+3. On **Connections**, connect your Jira account with an Atlassian API token so the Approve button works, and your Kapture login so On-call debug can read tickets.
 4. Start a chat with **CR solutioning** (for example `Run on CR-5840`) or **On-call debug** (`Debug UC958633`).
 
 **Google sign-in**
@@ -156,6 +158,22 @@ The first run creates `api/.venv`, installs the Python packages, and builds the 
 3. Put the client ID and secret in `.env`, set `DEV_LOGIN=0`, and restart.
 
 **Frontend development:** `cd web && npm run dev` serves on :5173 and forwards `/api` and `/auth` to :8000.
+
+## Data and storage
+
+| What | Where |
+|---|---|
+| Users, roles, role skills, extra grants, access requests | SQLite `DATA_DIR/platform.db`: `users`, `roles`, `role_skills`, `user_skills`, `access_requests` |
+| Jira and Kapture logins | `jira_credentials`, `kapture_credentials`: token or password encrypted with `ENC_KEY` |
+| Chats | `conversations`, `messages` (user and assistant text), `run_events` (live steps, notices, files), `proposals` (drafted comments and outcomes) |
+| Usage and cost | `runs`: per turn duration, cost, input, output and cache tokens, tool calls, guard blocks, code commit |
+| Knowledge graph | `kb_notes`, `kb_facts`, `kb_links`, plus the `kb_fts` full-text index |
+| Audit log | `audit` |
+| Chat files | `DATA_DIR/conversations/<id>/`: `out/` (documents), `input/` (run context, attachments), `stream-*.jsonl` (full run transcripts) |
+| Code clones | `DATA_DIR/repos/` |
+| Claude sessions (used by `--resume`) | Claude Code's own store, `~/.claude/projects/` |
+
+SQLite runs in WAL mode. Set `DATABASE_URL` to a Postgres URL in production; the knowledge search then falls back from FTS5 to `ILIKE`.
 
 ## Configuration
 
@@ -208,7 +226,7 @@ starter_prompts: [Example request]
 
 The bundled playbooks are copies:
 - `playbooks/sonic` comes from `uniware-skills/sonic`.
-- `playbooks/oncall` comes from the on-call-debug-agent plugin, without its Python scripts, cookies and data snapshots.
+- `playbooks/oncall` comes from the on-call-debug-agent plugin, without its Python scripts, cookies, data snapshots, the browser companion page and the SeaTable feedback flow.
 
 Refresh them from those sources when the skills change.
 
@@ -264,4 +282,4 @@ The suite covers:
 - **Pilot identity:** Jira reads use the owner's claude.ai Atlassian connector, so they appear as that user in Jira. Writes are always the approving user's.
 - **Kibana** is left out of on-call because its `execute_kb_api` tool can write. Unitrail covers logs.
 - **Google Sheets** linked from tickets can't be read. Attach the file instead (.xlsx, .docx and .pptx are converted).
-- **MCP logins:** they belong to the host machine. If a Unitrail or replica password changes, update it in `~/.claude.json` or in mysql-agent's config.
+- **MCP logins:** Unitrail and the replica tunnel use logins stored on the host machine. If one changes, update it in `~/.claude.json` or in mysql-agent's config. Kapture uses each user's own login.

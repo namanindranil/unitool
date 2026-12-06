@@ -22,8 +22,9 @@ from platform_api import jira as jira_api
 from platform_api import knowledge as kb
 from platform_api.auth import router as auth_router
 from platform_api.config import get_settings
-from platform_api.db import (AccessRequest, Audit, Conversation, JiraCredential, Message, Proposal, Role, RoleSkill,
-                             Run, RunEvent, SessionLocal, User, UserSkill, audit, init_db, now)
+from platform_api.db import (AccessRequest, Audit, Conversation, JiraCredential, KaptureCredential, Message, Proposal,
+                             Role, RoleSkill, Run, RunEvent, SessionLocal, User, UserSkill, audit, init_db, now)
+from platform_api import kapture as kapture_api
 from platform_api.rbac import allowed_skill_ids, current_user, get_db, require_admin, require_skill
 from platform_api.repos import load_repos, status as repo_status
 from platform_api.runner import title_from
@@ -101,9 +102,12 @@ def _proposal_out(p: Proposal) -> dict:
 @app.get("/api/me")
 def me(request: Request, user: User = Depends(current_user), db: Session = Depends(get_db)):
     cred = db.get(JiraCredential, user.id)
+    kc = db.get(KaptureCredential, user.id)
     return {**_user_out(user, request.app.state.skills),
             "jira": {"connected": bool(cred), "displayName": cred.display_name if cred else "",
-                     "email": cred.email if cred else ""}}
+                     "email": cred.email if cred else ""},
+            "kapture": {"connected": bool(kc), "username": kc.username if kc else "",
+                        "displayName": kc.display_name if kc else ""}}
 
 
 @app.get("/api/skills")
@@ -377,6 +381,41 @@ def disconnect_jira(user: User = Depends(current_user), db: Session = Depends(ge
     return {"connected": False}
 
 
+class KaptureConnect(BaseModel):
+    username: str = Field(min_length=3, max_length=200)
+    password: str = Field(min_length=1, max_length=500)
+
+
+@app.put("/api/me/kapture")
+def connect_kapture(body: KaptureConnect, request: Request, user: User = Depends(current_user),
+                    db: Session = Depends(get_db)):
+    try:
+        me_ = kapture_api.verify(body.username.strip(), body.password)
+    except ValueError as exc:
+        audit(db, "kapture_connect_failed", user_id=user.id, target=body.username.strip()[:200], outcome="rejected")
+        db.commit()
+        raise HTTPException(400, str(exc)) from exc
+    except Exception as exc:  # noqa: BLE001 - server not registered, npx missing, network
+        raise HTTPException(503, f"Could not reach Kapture: {str(exc)[:200]}") from exc
+    kc = db.get(KaptureCredential, user.id) or KaptureCredential(user_id=user.id)
+    kc.username, kc.password_enc = body.username.strip(), request.app.state.vault.seal(body.password)
+    kc.display_name, kc.verified_at = me_["name"], now()
+    db.merge(kc)
+    audit(db, "kapture_connected", user_id=user.id, target=me_["name"], outcome="ok")
+    db.commit()
+    return {"connected": True, "username": kc.username, "displayName": kc.display_name}
+
+
+@app.delete("/api/me/kapture")
+def disconnect_kapture(user: User = Depends(current_user), db: Session = Depends(get_db)):
+    kc = db.get(KaptureCredential, user.id)
+    if kc:
+        db.delete(kc)
+        audit(db, "kapture_disconnected", user_id=user.id, outcome="ok")
+        db.commit()
+    return {"connected": False}
+
+
 @app.get("/api/connections")
 def connections(request: Request, user: User = Depends(current_user)):
     claude_json = Path.home() / ".claude.json"
@@ -391,8 +430,7 @@ def connections(request: Request, user: User = Depends(current_user)):
         for r in sk.repos:
             used_by.setdefault("repo:" + r, []).append(sk.name)
     labels = {"mysql-agent": ("MySQL replicas", "mysql-agent via SSH bastion; SELECT only, catalog servers only"),
-              "unitrail": ("Unitrail logs", "Grafana Loki; tenant required"),
-              "kapture": ("Kapture", "Support tickets and notes; read only")}
+              "unitrail": ("Unitrail logs", "Grafana Loki; tenant required")}
     shared = [{"id": "atlassian", "name": "Jira and Confluence (read)", "detail": "Atlassian connector of the platform owner"
                " (pilot); a read-only service account in production", "ok": True, "usedBy": used_by.get("atlassian", [])}]
     for srv, (name, detail) in labels.items():

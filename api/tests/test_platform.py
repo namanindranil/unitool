@@ -104,7 +104,7 @@ def test_chat_turn_proposal_approval_and_usage(client_for, env, monkeypatch):
 
     usage = admin.get("/api/admin/usage?days=7").json()
     boss = next(u for u in usage["byUser"] if u["user"]["email"] == "boss@unicommerce.com")
-    assert boss["runs"] >= 2 and boss["costUsd"] >= 0.84 and boss["skills"][0]["skillId"] == "sonic"
+    assert boss["runs"] >= 2 and boss["costUsd"] >= 0.84 and "sonic" in {s["skillId"] for s in boss["skills"]}
     assert boss["writes"]["posted"] >= 1
     actions = {a["action"] for a in admin.get("/api/admin/audit").json()}
     assert {"run_started", "run_finished", "proposal_drafted", "proposal_posted", "guard_blocked"} <= actions

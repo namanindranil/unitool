@@ -5,6 +5,7 @@ export type Skill = {
 export type Me = {
   id: number; email: string; name: string; picture: string; isAdmin: boolean; role: { id: number; name: string } | null;
   skills: string[]; extraSkills: string[]; jira: { connected: boolean; displayName: string; email: string };
+  kapture: { connected: boolean; username: string; displayName: string };
 };
 export type RunEventT = { id?: number; kind: string; text?: string; category?: string; name?: string; size?: number; tool?: string; runId?: string };
 export type RunT = {

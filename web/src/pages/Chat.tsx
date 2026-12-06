@@ -229,10 +229,13 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
         {skill && (
           <section className="ctx-sec">
             <h3 className="side-h">Connections</h3>
-            {skill.connections.map((c) => (
+            {skill.connections.filter((c) => c !== "Kapture").map((c) => (
               <div key={c} className="ctx-conn"><span className="dot ok" aria-hidden="true" /><span>{c}{lastRun?.codeShas && c.startsWith("Code: ") && lastRun.codeShas[c.slice(6)] ? ` · ${lastRun.codeShas[c.slice(6)]}` : ""}</span></div>
             ))}
             <div className="ctx-conn"><span className={"dot " + (me.jira.connected ? "ok" : "warn")} aria-hidden="true" /><span>Jira writes: {me.jira.connected ? me.jira.displayName : <Link to="/connections">connect your account</Link>}</span></div>
+            {skill.connections.includes("Kapture") && (
+              <div className="ctx-conn"><span className={"dot " + (me.kapture.connected ? "ok" : "warn")} aria-hidden="true" /><span>Kapture: {me.kapture.connected ? me.kapture.displayName : <Link to="/connections">connect your login</Link>}</span></div>
+            )}
           </section>
         )}
         <section className="ctx-sec">

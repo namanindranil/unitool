@@ -43,7 +43,6 @@ memory — read them.
 | [../production-server-debug/shared/domain-map.md](../production-server-debug/shared/domain-map.md) | Symptom → API/workflow hints |
 | [../production-server-debug/workflows/manifest.yaml](../production-server-debug/workflows/manifest.yaml) | Playbook routing after Phase 2 |
 | [../ops-brief/SKILL.md](../ops-brief/SKILL.md) | `/ops-brief WMS\|OMS` — pending-ticket picker |
-| [../submit-feedback-seatable/SKILL.md](../submit-feedback-seatable/SKILL.md) | Phase 5 feedback capture |
 
 ## Runtime translation (Cursor → Claude Code)
 
@@ -60,7 +59,6 @@ mechanics do not.
 | Server `user-kapture` | `mcp__kapture__*` |
 | Server `user-unitrail` | `mcp__unitrail__*` |
 | Server `user-mysql-agent` | `mcp__mysql-agent__*` |
-| Server `user-kapture-feedback` | `mcp__kapture-feedback__*` |
 | Server `plugin-atlassian-atlassian` | Atlassian tools load under a hashed prefix. Resolve with `ToolSearch` (`select:...searchJiraIssuesUsingJql`), never guess the prefix. `cloudId` is `unicommerce.atlassian.net`. |
 
 One `ToolSearch` call can load several tools at once — batch what the phase needs
@@ -93,24 +91,17 @@ parsing rules are non-obvious: HTML stripping order, field regex precedence, the
 5. Build the **internal** Phase 1 prompt from the template, substituting all Context
    and Issue-narrative fields.
 
-**Step 2b — fallback.** Tell the user the MCP fetch failed (include the error), then
-run `python3 ../production-server-debug/kapture_ticket_notes.py <ticketId>` from this
-skill's directory — or have them paste ticket context manually and say
-`debug on-call`. The script logs in with the saved Kapture password. Do not call
-`mcp_auth`. Do not proceed to Phase 1 with an empty narrative unless the user confirms.
-
-### Step 3 — Optional SeaTable audit (non-blocking)
-
-Record start time in SeaTable **Ticket-Initial-Analysis-Data** via
-`record_kapture_initial_analysis` on `mcp__kapture-feedback__*`. Skip if the user
-wants MCP-only speed. Failures are logged only — never block debugging.
+**Step 2b — fallback.** Tell the user the Kapture fetch failed (include the error, never
+a password). If it is a login error, ask them to reconnect Kapture on Unitool's
+Connections page; otherwise have them paste the ticket context and say `debug on-call`.
+Do not call `mcp_auth`. Do not proceed to Phase 1 with an empty narrative unless the user confirms.
 
 ### Step 4 — Hand off to production-server-debug (same turn)
 
 1. `Read` [../production-server-debug/SKILL.md](../production-server-debug/SKILL.md) in full.
 2. Execute **Phase 1** using the internal prompt as structured context. Do **not**
    paste the raw template as the user-facing reply.
-3. **Phases 2–5** follow the parent skill only, including playbook routing via
+3. **Phases 2–4** follow the parent skill only, including playbook routing via
    [manifest.yaml](../production-server-debug/workflows/manifest.yaml) after the user
    confirms the workflow in Phase 2.
 
@@ -135,8 +126,8 @@ Only after 1–5 are complete, call `AskUserQuestion` once.
 
 `Incident: <tenant> | <server> | Kapture <id> | Phase <n> | <workflow or TBD> | Queue: <queue or TBD> | Jira area: <WMS|OMS|TBD>`
 
-Carry the Kapture id, queue and Jira area through Phases 4–5 — the Jira description
-and the SeaTable feedback row both need them.
+Carry the Kapture id, queue and Jira area through Phase 4 — the Jira description
+needs them.
 
 ### Panel gate (tenant / facility / server)
 
@@ -172,7 +163,7 @@ Most likely to be lost in the port. Not optional.
 - **Gates before access.** Tenant alone for Unitrail; tenant **and** server for
   MySQL; tenant, facility **and** server before Phase 1 offers "Proceed to Phase 2".
   A gate panel collects only the missing fields.
-- **No auth prompts.** `kapture`, `unitrail`, `mysql-agent` and `kapture-feedback`
+- **No auth prompts.** `kapture`, `unitrail` and `mysql-agent`
   log in from stored credentials. Never call `mcp_auth` on them, never ask the user
   to authenticate or paste a password, and ignore any generic MCP note telling you to
   — including when discovery reports `needsAuth` or lists only `mcp_auth`. Call
@@ -232,15 +223,10 @@ sessions in the same workspace.
 | `kapture_get_notes` | Primary — ticket + full conversation |
 | `kapture_status` | Session check on failure |
 | `kapture_get_ticket` | Do not use alone when notes are needed |
-| `submit_kapture_feedback` | Phase 5 — append feedback to SeaTable |
-| `record_kapture_initial_analysis` | Optional intake audit row |
 
-Server setup: [../../mcp.txt](../../mcp.txt) and
-[../production-server-debug/mcp.example.json](../production-server-debug/mcp.example.json).
+In Unitool, the Kapture MCP runs with the credentials the user connected on the Connections page.
 
 ## Not in scope here
 
 - MySQL, Jira filing and RCA — parent skill Phases 2–4.
-- Phase 5 feedback is its own flow: the user says `submitFeedback` /
-  `submitFeedbackToSeaTable` → [submit-feedback-seatable](../submit-feedback-seatable/SKILL.md).
-  Skip Phase 5 entirely when the session has no Kapture id.
+

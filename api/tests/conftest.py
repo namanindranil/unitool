@@ -20,7 +20,9 @@ def env(tmp_path_factory):
     (home / ".claude.json").write_text(json.dumps({"mcpServers": {
         "mysql-agent": {"type": "stdio", "command": "node", "args": ["x.js"]},
         "unitrail": {"type": "stdio", "command": "npx", "args": ["u"], "env": {"UNITRAIL_PASSWORD": "secret"}},
-        "kapture": {"type": "stdio", "command": "npx", "args": ["k"]}}}))
+        "kapture": {"type": "stdio", "command": "npx", "args": ["k"],
+                    "env": {"KAPTURE_BASE_URL": "https://kapture.example", "KAPTURE_USERNAME": "host-user",
+                            "KAPTURE_PASSWORD": "host-secret"}}}}))
     playbooks = tmp / "playbooks"
     (playbooks / "sonic").mkdir(parents=True)
     (playbooks / "sonic" / "SKILL.md").write_text("# sonic test playbook\n")

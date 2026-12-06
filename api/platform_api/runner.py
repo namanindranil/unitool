@@ -130,8 +130,11 @@ def catalog_server_names() -> list[str]:
 
 
 def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dict[str, str], s: Settings,
-                  py: str, known: str = "") -> None:
+                  py: str, known: str = "", kapture_connected: bool = True) -> None:
     lines = [f"# Run context ({skill.name})", "", f"- Jira: cloudId `{s.jira_cloud_id}`, site {s.jira_site}"]
+    if "kapture" in skill.mcp_servers and not kapture_connected:
+        lines.append("- Kapture: NOT CONNECTED for this user, so the Kapture tools are unavailable. Tell the user to "
+                     "connect Kapture on Unitool's Connections page, or work from ticket details they paste.")
     if "mysql-agent" in skill.mcp_servers:
         names = catalog_server_names()
         if names:
@@ -154,11 +157,16 @@ def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dic
     (workdir / "input" / "context.md").write_text("\n".join(lines) + "\n")
 
 
-def mcp_config(skill: Skill, s: Settings) -> dict:
+def mcp_config(skill: Skill, s: Settings, kapture_login: tuple[str, str] | None = None) -> dict:
+    from platform_api import kapture
     claude_json = Path.home() / ".claude.json"
     registered = json.loads(claude_json.read_text()).get("mcpServers", {}) if claude_json.exists() else {}
     servers = {}
     for name in skill.mcp_servers:
+        if name == "kapture":
+            if kapture_login:      # the user's own login; host credentials are never used
+                servers[name] = kapture.server_config_for(*kapture_login)
+            continue
         if name not in registered:
             raise RunError(f"MCP server {name!r} is not registered in ~/.claude.json")
         servers[name] = {k: registered[name][k] for k in ("type", "command", "args", "env", "url") if k in registered[name]}
@@ -231,8 +239,8 @@ def snapshot(out_dir: Path) -> dict[str, float]:
 
 
 def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path, prompt: str, user_name: str,
-             user_email: str, resume: str | None, emit, known: str = "", run_token: str = ""
-             ) -> tuple[TurnResult, dict[str, str], list[dict]]:
+             user_email: str, resume: str | None, emit, known: str = "", run_token: str = "",
+             kapture_login: tuple[str, str] | None = None) -> tuple[TurnResult, dict[str, str], list[dict]]:
     """emit(kind, payload) is called for every event worth showing. Returns (result, code shas, changed files)."""
     shas, warnings = {}, []
     for name in skill.repos:
@@ -241,13 +249,16 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
         if warning:
             warnings.append(warning)
             emit("notice", {"text": warning})
-    write_context(workdir, skill, repos, shas, s, s.python, known)
+    if "kapture" in skill.mcp_servers and not kapture_login:
+        emit("notice", {"text": "Kapture is not connected for you, so this run cannot read Kapture tickets. "
+                                "Connect it on the Connections page."})
+    write_context(workdir, skill, repos, shas, s, s.python, known, kapture_connected=bool(kapture_login))
     private = s.data_dir / "private"
     private.mkdir(mode=0o700, parents=True, exist_ok=True)
     stamp = f"{workdir.name}-{int(time.time() * 1000)}"
     system_file, mcp_file = private / f"system-{stamp}.md", private / f"mcp-{stamp}.json"
     system_file.write_text(build_system_prompt(skill, user_name, user_email))
-    mcp_file.write_text(json.dumps(mcp_config(skill, s)))
+    mcp_file.write_text(json.dumps(mcp_config(skill, s, kapture_login)))
     os.chmod(mcp_file, 0o600)
     repo_paths = {n: str(repos[n].path) for n in skill.repos}
     before = snapshot(workdir / "out")
