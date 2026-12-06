@@ -1,0 +1,1665 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>On-call debug — workflow</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:ital,wght@0,400;0,600;1,400&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0f1419;
+      --surface: #1a222d;
+      --border: #2a3544;
+      --text: #e7ecf3;
+      --muted: #8b98a8;
+      --accent: #3ecf8e;
+      --accent-dim: #2a9d6a;
+      --radius: 10px;
+      --font: "IBM Plex Sans", system-ui, sans-serif;
+      --mono: "JetBrains Mono", ui-monospace, monospace;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      font-family: var(--font);
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.55;
+    }
+    .wrap {
+      max-width: 880px;
+      margin: 0 auto;
+      padding: 2rem 1.25rem 4rem;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 1.25rem;
+      margin-bottom: 1.5rem;
+    }
+    h1 {
+      font-size: 1.45rem;
+      font-weight: 600;
+      margin: 0 0 0.35rem;
+      letter-spacing: -0.02em;
+    }
+    .sub {
+      color: var(--muted);
+      font-size: 0.95rem;
+      margin: 0;
+    }
+    .path {
+      font-family: var(--mono);
+      font-size: 0.8rem;
+      color: var(--accent);
+      margin-top: 0.75rem;
+    }
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 1.1rem 1.15rem;
+      margin-bottom: 1rem;
+      scroll-margin-top: 1rem;
+    }
+    section h2 {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--muted);
+      margin: 0 0 0.85rem;
+      font-weight: 600;
+    }
+    label {
+      display: block;
+      font-size: 0.85rem;
+      color: var(--muted);
+      margin-bottom: 0.35rem;
+    }
+    input[type="text"],
+    textarea {
+      width: 100%;
+      padding: 0.65rem 0.75rem;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font);
+      font-size: 0.95rem;
+    }
+    textarea {
+      min-height: 100px;
+      resize: vertical;
+    }
+    textarea.mono {
+      font-family: var(--mono);
+      font-size: 0.82rem;
+      line-height: 1.45;
+    }
+    .row {
+      display: grid;
+      gap: 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    @media (min-width: 560px) {
+      .row.cols-2 { grid-template-columns: 1fr 1fr; }
+    }
+    @media (min-width: 720px) {
+      .row.cols-3 { grid-template-columns: 1fr 1fr 1fr; }
+    }
+    .check {
+      display: flex;
+      align-items: flex-start;
+      gap: 0.5rem;
+      font-size: 0.95rem;
+      cursor: pointer;
+    }
+    .check input { margin-top: 0.2rem; }
+    .phase-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.6rem;
+      margin-top: 1rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--border);
+    }
+    .handoff {
+      margin-top: 1rem;
+      padding-top: 1rem;
+      border-top: 1px dashed var(--border);
+    }
+    .handoff h3 {
+      font-size: 0.72rem;
+      text-transform: uppercase;
+      letter-spacing: 0.1em;
+      color: var(--accent);
+      margin: 0 0 0.5rem;
+      font-weight: 600;
+    }
+    button {
+      font-family: var(--font);
+      font-size: 0.9rem;
+      font-weight: 600;
+      padding: 0.55rem 1rem;
+      border-radius: 8px;
+      border: none;
+      cursor: pointer;
+    }
+    .btn-primary {
+      background: var(--accent);
+      color: #0a0f12;
+    }
+    .btn-primary:hover { background: var(--accent-dim); color: var(--text); }
+    .btn-secondary {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+    }
+    .btn-secondary:hover { border-color: var(--accent); color: var(--accent); }
+    .hint {
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-top: 0.5rem;
+    }
+    .toast {
+      position: fixed;
+      bottom: 1.25rem;
+      right: 1.25rem;
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 0.6rem 1rem;
+      border-radius: 8px;
+      font-size: 0.85rem;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.2s;
+      max-width: 90vw;
+    }
+    .toast.err { border-color: #e07a7a; color: #e07a7a; }
+    .toast.show { opacity: 1; }
+
+    /* Floating export / reset (mirrors Export section actions) */
+    .export-fab {
+      position: fixed;
+      z-index: 9999;
+      bottom: 6.25rem;
+      right: 1.25rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.65rem;
+      align-items: stretch;
+      pointer-events: auto;
+    }
+    .export-fab__btn {
+      box-shadow: 0 6px 22px rgba(0, 0, 0, 0.45);
+      white-space: nowrap;
+      border-radius: 9999px;
+      font-size: 1.02rem;
+      font-weight: 600;
+      padding: 0.85rem 1.4rem;
+      min-height: 3.1rem;
+      border: 1px solid var(--accent);
+      color: var(--text);
+    }
+    .export-fab__btn:hover {
+      border-color: var(--accent-dim);
+      color: var(--accent);
+    }
+    @media (max-width: 480px) {
+      .export-fab {
+        bottom: 4rem;
+        right: 0.75rem;
+      }
+      .export-fab__btn {
+        font-size: 0.95rem;
+        padding: 0.75rem 1.15rem;
+        min-height: 2.85rem;
+      }
+    }
+
+    /* Next-step guide: pulse on the actionable control */
+    @keyframes nextActionPulse {
+      0%, 100% {
+        box-shadow: 0 0 0 2px var(--accent), 0 0 14px rgba(62, 207, 142, 0.28);
+      }
+      50% {
+        box-shadow: 0 0 0 3px var(--accent-dim), 0 0 22px rgba(62, 207, 142, 0.45);
+      }
+    }
+    @keyframes nextActionPulseErr {
+      0%, 100% {
+        box-shadow: 0 0 0 2px #c75c5c, 0 0 14px rgba(224, 122, 122, 0.35);
+      }
+      50% {
+        box-shadow: 0 0 0 3px #e07a7a, 0 0 22px rgba(224, 122, 122, 0.5);
+      }
+    }
+    button.next-action-focus {
+      position: relative;
+      z-index: 3;
+      animation: nextActionPulse 1.15s ease-in-out infinite;
+    }
+    button.next-action-focus.is-err {
+      animation: nextActionPulseErr 1s ease-in-out infinite;
+    }
+
+    .workflow-hint {
+      position: fixed;
+      z-index: 10000;
+      max-width: min(300px, calc(100vw - 24px));
+      padding: 0.55rem 0.75rem;
+      background: var(--surface);
+      border: 1px solid var(--accent);
+      border-radius: 8px;
+      font-size: 0.82rem;
+      line-height: 1.4;
+      color: var(--text);
+      box-shadow: 0 10px 32px rgba(0, 0, 0, 0.45);
+      pointer-events: none;
+      opacity: 0;
+      visibility: hidden;
+      transition: opacity 0.2s, visibility 0.2s;
+    }
+    .workflow-hint.show {
+      opacity: 1;
+      visibility: visible;
+    }
+    .workflow-hint.is-err {
+      border-color: #e07a7a;
+      color: #f0d6d6;
+    }
+    .workflow-hint .hint-title {
+      font-weight: 600;
+      color: var(--accent);
+      margin-bottom: 0.25rem;
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .workflow-hint.is-err .hint-title {
+      color: #e07a7a;
+    }
+    ol.steps {
+      margin: 0 0 1rem;
+      padding-left: 1.2rem;
+      color: var(--muted);
+      font-size: 0.9rem;
+    }
+    ol.steps li { margin-bottom: 0.35rem; }
+    .tag {
+      display: inline-block;
+      font-size: 0.65rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 0.2rem 0.45rem;
+      border-radius: 4px;
+      background: rgba(62, 207, 142, 0.15);
+      color: var(--accent);
+      margin-left: 0.35rem;
+      vertical-align: middle;
+    }
+    .callout {
+      font-size: 0.82rem;
+      color: var(--muted);
+      background: var(--bg);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.65rem 0.75rem;
+      margin-bottom: 0.75rem;
+    }
+    .feedback-fieldset {
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 0.85rem 1rem 1rem;
+      margin-bottom: 0.75rem;
+    }
+    .feedback-fieldset legend {
+      font-size: 0.85rem;
+      color: var(--muted);
+      padding: 0 0.35rem;
+    }
+    .feedback-segmented {
+      display: flex;
+      gap: 0.6rem;
+      flex-wrap: wrap;
+      margin-top: 0.35rem;
+    }
+    .feedback-segmented__opt {
+      position: relative;
+      flex: 1;
+      min-width: 160px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 0.75rem 1.1rem;
+      border-radius: 9999px;
+      border: 1px solid var(--border);
+      cursor: pointer;
+      font-size: 0.95rem;
+      font-weight: 600;
+      transition: border-color 0.15s, background 0.15s, color 0.15s;
+    }
+    .feedback-segmented__opt:hover {
+      border-color: var(--accent-dim);
+    }
+    .feedback-segmented__opt input {
+      position: absolute;
+      opacity: 0;
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+    }
+    .feedback-segmented__opt:has(input:checked),
+    .feedback-segmented__opt.is-selected {
+      border-color: var(--accent);
+      background: rgba(62, 207, 142, 0.12);
+      color: var(--accent);
+    }
+
+    .phase-global-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.5rem;
+      align-items: center;
+      margin-bottom: 1rem;
+    }
+    .phase-global-actions .btn-compact {
+      font-size: 0.82rem;
+      padding: 0.45rem 0.85rem;
+    }
+
+    section.phase-collapsible {
+      padding: 0;
+    }
+    .phase-collapsible__bar {
+      width: 100%;
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 0.75rem;
+      text-align: left;
+      font-family: var(--font);
+      color: var(--text);
+      background: transparent;
+      border: none;
+      padding: 1.1rem 1.15rem;
+      cursor: pointer;
+      border-radius: var(--radius);
+    }
+    .phase-collapsible__bar:hover {
+      background: rgba(62, 207, 142, 0.06);
+    }
+    .phase-collapsible__title {
+      flex: 1;
+      min-width: 0;
+    }
+    .phase-collapsible__title h2 {
+      margin-bottom: 0.35rem;
+    }
+    .phase-collapsible__summary {
+      margin: 0;
+      font-size: 0.88rem;
+      color: var(--muted);
+      line-height: 1.45;
+      font-weight: 400;
+      text-transform: none;
+      letter-spacing: normal;
+    }
+    .phase-collapsible__chevron {
+      flex-shrink: 0;
+      width: 1.25rem;
+      height: 1.25rem;
+      margin-top: 0.15rem;
+      border-right: 2px solid var(--muted);
+      border-bottom: 2px solid var(--muted);
+      transform: rotate(45deg);
+      transition: transform 0.2s ease;
+      opacity: 0.75;
+    }
+    .phase-collapsible.phase-collapsible--compact .phase-collapsible__chevron {
+      transform: rotate(-135deg);
+      margin-top: 0.35rem;
+    }
+    .phase-collapsible__body {
+      padding: 0 1.15rem 1.1rem;
+    }
+    .phase-collapsible.phase-collapsible--compact .phase-collapsible__body {
+      display: none;
+    }
+    .phase-collapsible:not(.phase-collapsible--compact) .phase-collapsible__bar {
+      padding-bottom: 0.65rem;
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>On-call production debug <span class="tag">AI First</span></h1>
+    </header>
+
+    <ol class="steps">
+      <li><strong>Preferred:</strong> <code class="mono">/debugOncall UC…</code> in Cursor (Kapture MCP intake)</li>
+      <li><strong>Fallback:</strong> Phase 1 here → Submit and paste prompt into Cursor chat</li>
+      <li>Continue Phases 2–4 directly in Cursor chat (no more HTML copy/paste between phases)</li>
+      <li>Use Phase 5 only when debugging is complete to submit feedback</li>
+    </ol>
+
+    <!-- Phase 1 -->
+    <section id="phase1">
+      <h2>Phase 1 — Intake</h2>
+      <div class="callout">
+        Prefer <code class="mono">/debugOncall UC958633</code> in Cursor — fetches Kapture notes via MCP and starts Phase 1 automatically. Use this form only when MCP or attachments are unavailable.
+      </div>
+      <div class="row">
+        <label for="kaptureTicket">Kapture ticket ID</label>
+        <div style="display:flex; gap:0.5rem; align-items:stretch;">
+          <input type="text" id="kaptureTicket" placeholder="e.g. UC877687" autocomplete="off" style="flex:1;" />
+          <button type="button" class="btn-secondary" id="fetchKapture" style="white-space:nowrap;">Fetch notes</button>
+        </div>
+        <p class="hint"> Run this in Terminal to fetch the Kapture notes (fallback when MCP is unavailable):
+          <code class="mono">python3 skills-under-poc/production-server-debug/kapture_ticket_notes.py --serve</code>
+        </p>
+      </div>
+      <div class="row cols-3">
+        <div>
+          <label for="tenant">Tenant code</label>
+          <input type="text" id="tenant" placeholder="e.g. ACME_PROD" autocomplete="off" />
+        </div>
+        <div>
+          <label for="facility">Facility code</label>
+          <input type="text" id="facility" placeholder="e.g. WH01, facility id" autocomplete="off" />
+        </div>
+        <div>
+          <label for="channel">Channel code</label>
+          <input type="text" id="channel" placeholder="e.g. B2C, WEB" autocomplete="off" />
+        </div>
+      </div>
+      <div class="row cols-2">
+        <div>
+          <label for="server">Server / environment</label>
+          <input type="text" id="server" placeholder="catalog nickname, cluster" autocomplete="off" />
+        </div>
+        <div>
+          <label for="window">Time window (optional)</label>
+          <input type="text" id="window" placeholder="e.g. 2026-04-17 10:00–11:00 IST" autocomplete="off" />
+        </div>
+      </div>
+      <div class="row">
+        <label for="kaptureNotesRaw">Kapture notes — raw (full <code class="mono">notes</code> array from API)</label>
+        <textarea id="kaptureNotesRaw" class="mono" rows="7" spellcheck="false" placeholder="After Fetch notes: JSON array as returned by the bridge…"></textarea>
+      </div>
+      <div class="row">
+        <label for="kaptureNotesFormatted">Kapture notes — formatted (only notes with non-empty body)</label>
+        <textarea id="kaptureNotesFormatted" class="mono" rows="10" placeholder="Readable text; empty / whitespace-only notes are skipped…"></textarea>
+      </div>
+      <div class="row">
+        <label for="narrative">Additional issue details (optional)</label>
+        <textarea id="narrative" class="mono" rows="6" placeholder="Extra logs, stack traces, or context beyond Kapture…"></textarea>
+      </div>
+      <div class="phase-actions">
+        <button type="button" class="btn-primary" data-submit-phase="1">Submit Phase 1 to Cursor</button>
+      </div>
+    </section>
+
+    <!-- Phase 5 — SeaTable feedback -->
+    <section id="phase5">
+      <h2>Phase 5 — Feedback <span class="tag">SeaTable</span></h2>
+      <div class="callout">
+        After debugging, submit quality feedback. The <strong>User</strong> column uses <code class="mono">git config user.name</code> on the machine running the script; <strong>Tokens Used</strong> is set to <strong>NA</strong> for now.
+      </div>
+      <p class="hint" style="margin-top: 0">
+        Kapture ticket (Phase 1): <strong id="feedbackTicketRef">—</strong>
+      </p>
+
+      <fieldset class="feedback-fieldset">
+        <legend>Feedback</legend>
+        <div class="feedback-segmented" role="radiogroup" aria-label="Analysis quality">
+          <label class="feedback-segmented__opt">
+            <input type="radio" name="feedbackQuality" value="Satisfied" autocomplete="off" />
+            <span>Satisfied</span>
+          </label>
+          <label class="feedback-segmented__opt">
+            <input type="radio" name="feedbackQuality" value="Improvement Needed" autocomplete="off" />
+            <span>Improvement needed</span>
+          </label>
+        </div>
+      </fieldset>
+
+      <div class="row">
+        <label for="feedbackComments">Comments</label>
+        <textarea id="feedbackComments" rows="4" placeholder="What helped or what to improve…"></textarea>
+      </div>
+
+      <div class="phase-actions">
+        <button type="button" class="btn-primary" id="submitFeedbackSeaTable">Submit feedback to SeaTable</button>
+      </div>
+      <p class="hint">
+        Requires the local bridge on this machine — <strong>same command</strong> as Phase 1 &quot;Fetch notes&quot;:<br />
+        <code class="mono">python3 skills-under-poc/production-server-debug/kapture_ticket_notes.py --serve</code><br />
+        Browsers cannot start this process automatically; leave it running in a terminal while you use this page.
+      </p>
+    </section>
+  </div>
+
+  <div class="toast" id="toast" role="status">Copied</div>
+  <div id="workflowAnchoredHint" class="workflow-hint" aria-live="polite" hidden></div>
+
+  <div class="export-fab" role="toolbar" aria-label="Workflow quick actions">
+    <button type="button" class="btn-secondary export-fab__btn" id="completeDebuggingFab" title="Jump to Phase 5 feedback">Complete Debugging</button>
+    <button type="button" class="btn-secondary export-fab__btn" id="copyPromptFab" title="Copy full prompt">Copy full prompt</button>
+    <button type="button" class="btn-secondary export-fab__btn" id="clearStoredFab" title="Clear saved fields">Clear saved fields</button>
+  </div>
+
+  <script>
+    (function () {
+      const FORM_IDS = ["kaptureTicket", "tenant", "facility", "channel", "server", "window", "kaptureNotesRaw", "kaptureNotesFormatted", "narrative", "feedbackComments"];
+      const REPLY_IDS = [];
+      const KEY = "on-call-workflow-v8";
+      const LEGACY_KEYS = ["on-call-workflow-v7", "on-call-workflow-v6", "on-call-workflow-v5", "on-call-workflow-v4", "on-call-workflow-v3", "on-call-workflow-v2"];
+      /** Keys load() may read from; clear must remove all or a refresh will repopulate from an older slot */
+      const WORKFLOW_LS_PURGE_KEYS = [KEY].concat(LEGACY_KEYS);
+      /** Ticket fetch timestamps map: { "<ticket-id>": <epoch_ms> } */
+      const FETCH_TS_KEY = "on-call-workflow-fetch-ts-v1";
+      /** Same loopback origin as `kapture_ticket_notes.py --serve`: GET /notes + POST /feedback */
+      const KAPTURE_BRIDGE_URL = "http://127.0.0.1:8765";
+
+      function val(id) {
+        const el = document.getElementById(id);
+        if (!el) return "";
+        return el.type === "checkbox" ? el.checked : String(el.value || "").trim();
+      }
+
+      function setVal(id, v) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        if (el.type === "checkbox") el.checked = !!v;
+        else el.value = v == null ? "" : String(v);
+      }
+
+      function getFeedbackRating() {
+        var el = document.querySelector('input[name="feedbackQuality"]:checked');
+        return el ? el.value : "";
+      }
+
+      function setFeedbackRating(v) {
+        document.querySelectorAll('input[name="feedbackQuality"]').forEach(function (r) {
+          r.checked = v != null && r.value === v;
+        });
+        refreshFeedbackSegments();
+      }
+
+      function refreshFeedbackSegments() {
+        document.querySelectorAll(".feedback-segmented__opt").forEach(function (lbl) {
+          var inp = lbl.querySelector('input[name="feedbackQuality"]');
+          lbl.classList.toggle("is-selected", !!(inp && inp.checked));
+        });
+      }
+
+      function syncPhase5TicketBanner() {
+        var ref = document.getElementById("feedbackTicketRef");
+        if (!ref) return;
+        ref.textContent = val("kaptureTicket") || "(none — fill Phase 1)";
+      }
+
+      function normalizeTicketId(ticketId) {
+        return String(ticketId || "").trim();
+      }
+
+      function loadFetchTimestampMap() {
+        try {
+          var raw = localStorage.getItem(FETCH_TS_KEY);
+          if (!raw) return {};
+          var parsed = JSON.parse(raw);
+          if (!parsed || typeof parsed !== "object") return {};
+          return parsed;
+        } catch (e) {
+          return {};
+        }
+      }
+
+      function saveFetchTimestampMap(map) {
+        try {
+          localStorage.setItem(FETCH_TS_KEY, JSON.stringify(map || {}));
+        } catch (e) {}
+      }
+
+      function setFetchTimestamp(ticketId, epochMs) {
+        var tid = normalizeTicketId(ticketId);
+        if (!tid) return;
+        var map = loadFetchTimestampMap();
+        map[tid] = Number(epochMs) || Date.now();
+        saveFetchTimestampMap(map);
+      }
+
+      function getFetchTimestamp(ticketId) {
+        var tid = normalizeTicketId(ticketId);
+        if (!tid) return null;
+        var map = loadFetchTimestampMap();
+        var v = map[tid];
+        if (v == null) return null;
+        var num = Number(v);
+        return Number.isFinite(num) ? num : null;
+      }
+
+      function clearFetchTimestamps() {
+        try {
+          localStorage.removeItem(FETCH_TS_KEY);
+        } catch (e) {}
+      }
+
+      function formatDurationHMS(ms) {
+        var safeMs = Math.max(0, Number(ms) || 0);
+        var totalSec = Math.floor(safeMs / 1000);
+        var h = Math.floor(totalSec / 3600);
+        var m = Math.floor((totalSec % 3600) / 60);
+        var s = totalSec % 60;
+        return h + "h " + m + "m " + s + "s";
+      }
+
+      function load() {
+        try {
+          var raw = localStorage.getItem(KEY);
+          var legacy = false;
+          if (!raw) {
+            for (var li = 0; li < LEGACY_KEYS.length; li++) {
+              raw = localStorage.getItem(LEGACY_KEYS[li]);
+              if (raw) {
+                legacy = true;
+                break;
+              }
+            }
+          }
+          if (!raw) return;
+          const data = JSON.parse(raw);
+          FORM_IDS.forEach(function (id) {
+            const el = document.getElementById(id);
+            if (!el || data[id] == null) return;
+            if (el.type === "checkbox") el.checked = !!data[id];
+            else el.value = data[id];
+          });
+          REPLY_IDS.forEach(function (id) {
+            const el = document.getElementById(id);
+            if (el && data[id] != null) el.value = data[id];
+          });
+          if (data.feedbackRating) setFeedbackRating(data.feedbackRating);
+          else refreshFeedbackSegments();
+          syncPhase5TicketBanner();
+        } catch (e) {}
+      }
+
+      function save() {
+        const data = {};
+        FORM_IDS.forEach(function (id) {
+          const el = document.getElementById(id);
+          if (!el) return;
+          data[id] = el.type === "checkbox" ? el.checked : el.value;
+        });
+        REPLY_IDS.forEach(function (id) {
+          const el = document.getElementById(id);
+          if (el) data[id] = el.value;
+        });
+        data.feedbackRating = getFeedbackRating();
+        try {
+          localStorage.setItem(KEY, JSON.stringify(data));
+        } catch (e) {}
+        refreshPhaseCollapseUI();
+      }
+
+      /** Collapsible phases were removed; keep this empty for compatibility. */
+      const COLLAPSIBLE_PHASE_NUMS = [];
+      var phase234UserExpand = { 2: false, 3: false, 4: false };
+      var phase234ForceHide = { 2: false, 3: false, 4: false };
+
+      function phaseHasContent234(n) {
+        if (n === 2) return !!(val("workflowNote") || val("confirmed") || val("agentReply2"));
+        if (n === 3) return !!(val("queries") || val("results") || val("validation") || val("agentReply3"));
+        if (n === 4) {
+          return !!(
+            val("rca") ||
+            val("workaround") ||
+            val("jiraTitle") || val("linearTitle") ||
+            val("jiraPriority") || val("linearPriority") ||
+            val("jiraArea") || val("linearTeam") ||
+            val("jiraBody") || val("linearBody") ||
+            val("agentReply4")
+          );
+        }
+        return false;
+      }
+
+      function phaseHintTargetsPhase234(n) {
+        if (!workflowHintEl || !workflowHintEl.classList.contains("show")) return false;
+        if (!workflowHintAnchor) return false;
+        var sec = document.getElementById("phase" + n);
+        return !!(sec && sec.contains(workflowHintAnchor));
+      }
+
+      function isPhase234Expanded(n) {
+        if (phaseHintTargetsPhase234(n)) return true;
+        if (phase234ForceHide[n]) return false;
+        if (phaseHasContent234(n)) return true;
+        return phase234UserExpand[n];
+      }
+
+      function refreshPhaseCollapseUI() {
+        COLLAPSIBLE_PHASE_NUMS.forEach(function (n) {
+          if (phaseHasContent234(n)) phase234ForceHide[n] = false;
+          var sec = document.getElementById("phase" + n);
+          if (!sec) return;
+          var bar = document.getElementById("phase" + n + "-bar");
+          var exp = isPhase234Expanded(n);
+          sec.classList.toggle("phase-collapsible--compact", !exp);
+          if (bar) bar.setAttribute("aria-expanded", exp ? "true" : "false");
+        });
+      }
+
+      function onPhase234BarClick(n, ev) {
+        if (ev) ev.preventDefault();
+        if (phaseHintTargetsPhase234(n)) return;
+        var sec = document.getElementById("phase" + n);
+        if (!sec) return;
+        var compact = sec.classList.contains("phase-collapsible--compact");
+        if (compact) {
+          phase234UserExpand[n] = true;
+          phase234ForceHide[n] = false;
+        } else {
+          phase234UserExpand[n] = false;
+          phase234ForceHide[n] = true;
+        }
+        refreshPhaseCollapseUI();
+      }
+
+      function expandAllPhases234() {
+        COLLAPSIBLE_PHASE_NUMS.forEach(function (n) {
+          phase234UserExpand[n] = true;
+          phase234ForceHide[n] = false;
+        });
+        refreshPhaseCollapseUI();
+      }
+
+      function collapseAllPhases234() {
+        COLLAPSIBLE_PHASE_NUMS.forEach(function (n) {
+          phase234UserExpand[n] = false;
+          phase234ForceHide[n] = true;
+        });
+        refreshPhaseCollapseUI();
+      }
+
+      function showToast(message, isErr) {
+        const toast = document.getElementById("toast");
+        toast.textContent = message;
+        toast.classList.toggle("err", !!isErr);
+        toast.classList.add("show");
+        setTimeout(function () {
+          toast.classList.remove("show");
+          toast.classList.remove("err");
+        }, 2800);
+      }
+
+      var workflowHintEl = document.getElementById("workflowAnchoredHint");
+      var workflowHintAnchor = null;
+
+      function escapeHtml(s) {
+        return String(s || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+      }
+
+      function clearNextActionGuide() {
+        if (workflowHintAnchor) {
+          workflowHintAnchor.classList.remove("next-action-focus");
+          workflowHintAnchor.classList.remove("is-err");
+          workflowHintAnchor = null;
+        }
+        workflowHintEl.classList.remove("show");
+        workflowHintEl.classList.remove("is-err");
+        workflowHintEl.innerHTML = "";
+        workflowHintEl.hidden = true;
+        window.removeEventListener("scroll", positionWorkflowHint, true);
+        window.removeEventListener("resize", positionWorkflowHint);
+        refreshPhaseCollapseUI();
+      }
+
+      function positionWorkflowHint() {
+        if (!workflowHintAnchor || !workflowHintEl.classList.contains("show")) return;
+        var r = workflowHintAnchor.getBoundingClientRect();
+        var pad = 10;
+        var w = workflowHintEl.offsetWidth || 280;
+        var h = workflowHintEl.offsetHeight || 72;
+        var cx = r.left + r.width / 2;
+        var left = cx - w / 2;
+        left = Math.max(pad, Math.min(left, window.innerWidth - w - pad));
+        var top = r.bottom + 8;
+        if (top + h > window.innerHeight - pad) {
+          top = r.top - h - 8;
+        }
+        top = Math.max(pad, Math.min(top, window.innerHeight - h - pad));
+        workflowHintEl.style.left = left + "px";
+        workflowHintEl.style.top = top + "px";
+      }
+
+      /**
+       * @param {HTMLElement} anchorEl - button (or focusable) to pulse + place hint beside
+       * @param {{ title?: string, body: string, isErr?: boolean }} opts
+       */
+      function showNextActionGuide(anchorEl, opts) {
+        if (!anchorEl || !opts || !opts.body) return;
+        clearNextActionGuide();
+        workflowHintAnchor = anchorEl;
+        anchorEl.classList.add("next-action-focus");
+        if (opts.isErr) anchorEl.classList.add("is-err");
+        var title = opts.title ? '<div class="hint-title">' + escapeHtml(opts.title) + "</div>" : "";
+        workflowHintEl.innerHTML = title + "<div>" + escapeHtml(opts.body) + "</div>";
+        workflowHintEl.classList.toggle("is-err", !!opts.isErr);
+        workflowHintEl.hidden = false;
+        workflowHintEl.classList.add("show");
+        anchorEl.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        requestAnimationFrame(function () {
+          requestAnimationFrame(function () {
+            positionWorkflowHint();
+            window.addEventListener("scroll", positionWorkflowHint, true);
+            window.addEventListener("resize", positionWorkflowHint);
+          });
+        });
+        refreshPhaseCollapseUI();
+      }
+
+      function btnSubmitPhase(n) {
+        return document.querySelector('[data-submit-phase="' + n + '"]');
+      }
+      function btnApplyPhase(n) {
+        return document.querySelector('[data-apply-phase="' + n + '"]');
+      }
+
+      /** True if either Kapture notes box has content (fetch or manual paste). */
+      function hasKaptureNotesContent() {
+        return !!(val("kaptureNotesFormatted") || val("kaptureNotesRaw"));
+      }
+
+      function feedbackSubmittedKey(ticket) {
+        return "feedbackSubmitted:" + String(ticket || "").trim();
+      }
+
+      function isFeedbackSubmittedForTicket(ticket) {
+        if (!ticket) return false;
+        try {
+          return localStorage.getItem(feedbackSubmittedKey(ticket)) === "1";
+        } catch (e) {
+          return false;
+        }
+      }
+
+      function markFeedbackSubmittedForTicket(ticket) {
+        if (!ticket) return;
+        try {
+          localStorage.setItem(feedbackSubmittedKey(ticket), "1");
+        } catch (e) {}
+      }
+
+      /** Keep Phase 1 “Submit” hint in sync: only show when Kapture notes exist; don’t override later-phase highlights. */
+      function onKaptureNotesInput() {
+        if (!hasKaptureNotesContent()) {
+          var s1 = btnSubmitPhase("1");
+          if (workflowHintAnchor && s1 && workflowHintAnchor === s1) clearNextActionGuide();
+          return;
+        }
+        if (!workflowHintAnchor || workflowHintAnchor === btnSubmitPhase("1")) {
+          guideWorkflowStep("init");
+        }
+      }
+
+      function guideWorkflowStep(step) {
+        switch (step) {
+          case "init":
+            if (!hasKaptureNotesContent()) {
+              clearNextActionGuide();
+              return;
+            }
+            showNextActionGuide(btnSubmitPhase("1"), {
+              title: "Phase 1",
+              body: "Optional: Fetch notes. Fill tenant, server, and narrative — then click Submit Phase 1 to Cursor (copies prompt to clipboard)."
+            });
+            break;
+          case "afterFetchKapture":
+            showNextActionGuide(btnSubmitPhase("1"), {
+              title: "Notes loaded",
+              body: "Review Kapture boxes. When intake is complete, click Submit Phase 1 to Cursor."
+            });
+            break;
+          case "afterSubmit1":
+            showNextActionGuide(btnSubmitPhase("1"), {
+              title: "Continue in Cursor chat",
+              body: "Paste the copied prompt in Cursor chat. Then continue phases 2–4 directly in chat. Come back here only for Phase 5 feedback at the end."
+            });
+            break;
+          case "afterSubmit2":
+            showNextActionGuide(btnApplyPhase("2"), {
+              title: "Next — DB reply",
+              body: "Paste the agent reply with SQL and tables. Then Apply JSON to fill Phase 3."
+            });
+            break;
+          case "afterSubmit3":
+            showNextActionGuide(btnApplyPhase("3"), {
+              title: "Next — RCA reply",
+              body: "Paste the reply with RCA and Jira draft JSON. Then Apply JSON to fill Phase 4."
+            });
+            break;
+          case "afterSubmit4":
+            showNextActionGuide(btnApplyPhase("4"), {
+              title: "Optional follow-up",
+              body: "If the agent sent more JSON, paste here and Apply. Otherwise: confirm title, description, priority, and WMS/OMS area with the agent before creating the Jira Bug."
+            });
+            break;
+          case "afterApplyToPhase2":
+            showNextActionGuide(btnSubmitPhase("2"), {
+              title: "Phase 2",
+              body: "Confirm the workflow in Cursor if needed, tick confirmation, then Submit Phase 2 to Cursor."
+            });
+            break;
+          case "afterApplyToPhase3":
+            showNextActionGuide(btnSubmitPhase("3"), {
+              title: "Phase 3",
+              body: "Review queries and results. When ready, Submit Phase 3 to Cursor for RCA / Jira draft."
+            });
+            break;
+          case "afterApplyToPhase4":
+            showNextActionGuide(btnSubmitPhase("4"), {
+              title: "Phase 4",
+              body: "Review RCA and Jira draft. Submit Phase 4 to Cursor for the final handoff prompt."
+            });
+            break;
+          case "cleared":
+            showToast("All fields cleared.");
+            guideWorkflowStep("init");
+            break;
+          default:
+            break;
+        }
+      }
+
+      function copyText(text, onCopied) {
+        return navigator.clipboard.writeText(text).then(function () {
+          showToast("Copied to clipboard");
+          if (typeof onCopied === "function") onCopied();
+        }).catch(function () {
+          window.prompt("Copy this text:", text);
+        });
+      }
+
+      /** Extract first ```json ... ``` or any ``` ... ``` that parses as JSON */
+      function extractWorkflowJson(text) {
+        if (!text || !String(text).trim()) return null;
+        const trimmed = String(text).trim();
+        try {
+          const direct = JSON.parse(trimmed);
+          if (direct && (direct.onCallWorkflowVersion != null || direct.fields)) return direct;
+        } catch (e) {}
+        const re = /```(?:json)?\s*([\s\S]*?)```/gi;
+        let m;
+        while ((m = re.exec(text)) !== null) {
+          try {
+            const parsed = JSON.parse(m[1].trim());
+            if (parsed && typeof parsed === "object") return parsed;
+          } catch (e) {}
+        }
+        return null;
+      }
+
+      /** Text sent to Cursor in Phase 1 / full export: Kapture formatted + optional extra narrative */
+      function buildIssueNarrativeForPrompt() {
+        var kap = String(val("kaptureNotesFormatted") || "").trim();
+        var extra = String(val("narrative") || "").trim();
+        if (!kap && !extra) {
+          return "(empty — fetch Kapture notes and/or paste context below)";
+        }
+        var parts = [];
+        if (kap) {
+          parts.push("From Kapture (non-empty note bodies):");
+          parts.push(kap);
+        }
+        if (extra) {
+          if (parts.length) parts.push("");
+          parts.push("Additional context:");
+          parts.push(extra);
+        }
+        return parts.join("\n");
+      }
+
+      function mergeWorkflowNote(fields) {
+        if (!fields) return;
+        var w = (fields.workflowNote || "").trim();
+        if (w) return w;
+        var parts = [];
+        if (fields.identifiedApi) parts.push(String(fields.identifiedApi).trim());
+        if (fields.rationale) parts.push(String(fields.rationale).trim());
+        return parts.join("\n\n");
+      }
+
+      function applyPayloadToForm(targetPhase, fields) {
+        if (!fields || typeof fields !== "object") return;
+        if (targetPhase === 2) {
+          var note = mergeWorkflowNote(fields);
+          if (note) setVal("workflowNote", note);
+          if (typeof fields.confirmed === "boolean") setVal("confirmed", fields.confirmed);
+        } else if (targetPhase === 3) {
+          if (fields.queries != null) setVal("queries", fields.queries);
+          if (fields.results != null) setVal("results", fields.results);
+          if (fields.validation != null) setVal("validation", fields.validation);
+        } else if (targetPhase === 4) {
+          if (fields.rca != null) setVal("rca", fields.rca);
+          if (fields.workaround != null) setVal("workaround", fields.workaround);
+          if (fields.jiraTitle != null || fields.linearTitle != null) setVal("jiraTitle", fields.jiraTitle != null ? fields.jiraTitle : fields.linearTitle);
+          if (fields.jiraPriority != null || fields.linearPriority != null) setVal("jiraPriority", fields.jiraPriority != null ? fields.jiraPriority : fields.linearPriority);
+          if (fields.jiraArea != null || fields.linearTeam != null) setVal("jiraArea", fields.jiraArea != null ? fields.jiraArea : fields.linearTeam);
+          if (fields.jiraBody != null || fields.linearBody != null) setVal("jiraBody", fields.jiraBody != null ? fields.jiraBody : fields.linearBody);
+        }
+      }
+
+      function applyFromParsed(parsed) {
+        if (!parsed || typeof parsed !== "object") throw new Error("Invalid JSON");
+        var ver = parsed.onCallWorkflowVersion;
+        if (ver !== 1) throw new Error("Expected onCallWorkflowVersion: 1");
+        var targetPhase = parsed.targetPhase;
+        var fields = parsed.fields;
+        if (typeof targetPhase !== "number" || targetPhase < 2 || targetPhase > 4) {
+          throw new Error("Invalid targetPhase (must be 2–4)");
+        }
+        if (!fields || typeof fields !== "object") throw new Error("Missing fields object");
+        applyPayloadToForm(targetPhase, fields);
+        save();
+        var scrollId = "phase" + (targetPhase === 2 ? "2" : targetPhase === 3 ? "3" : "4");
+        var el = document.getElementById(scrollId);
+        if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
+      }
+
+      function buildPhase1Prompt() {
+        var lines = [];
+        lines.push("debug on-call");
+        lines.push("");
+        lines.push("## Phase 1 — Intake (from on-call-workflow.html)");
+        lines.push("Follow the **production-server-debug** skill in the new chat-driven flow.");
+        lines.push("");
+        lines.push("### Context");
+        lines.push("- Tenant code: " + (val("tenant") || "(not set)"));
+        lines.push("- Facility code: " + (val("facility") || "(not set)"));
+        lines.push("- Channel code: " + (val("channel") || "(not set)"));
+        lines.push("- Server / environment: " + (val("server") || "(not set)"));
+        if (val("window")) lines.push("- Time window: " + val("window"));
+        lines.push("");
+        lines.push("### Issue narrative");
+        lines.push(buildIssueNarrativeForPrompt());
+        lines.push("");
+        lines.push("### What to do");
+        lines.push("1. Start with one line explaining what this phase is doing.");
+        lines.push("2. Parse intake: show parsed-ID table + triage (severity / blast radius) under ## Output.");
+        lines.push("3. Light code grep OK to seed Phase 2 — put controller/service hits in ## Output, not only in AskQuestion labels.");
+        lines.push("4. Do not run broad SQL; do not skip to Phase 3 — Phase 1 ends with option to proceed to Phase 2.");
+        lines.push("5. Write ## Executed → ## Output → ## Analysis → ### Step summary in chat BEFORE any AskQuestion.");
+        lines.push("6. Call AskQuestion exactly once per turn (allow_multiple: true). Never two panels. Include 'Proceed to Phase 2 (identify workflow)' as an option.");
+        lines.push("7. Forbidden: 'Presenting findings…' without the actual Output block above the panel.");
+        lines.push("");
+        lines.push("Important: phases 2–4 should now run fully in chat. Do not output on-call-workflow phase JSON.");
+        return lines.join("\n");
+      }
+
+      function buildPhase2Prompt() {
+        var lines = [];
+        lines.push("debug on-call");
+        lines.push("");
+        lines.push("## Phase 2 — Workflow confirmed (from on-call-workflow.html)");
+        lines.push("User has **confirmed** (or corrected) the workflow below. Follow **production-server-debug**.");
+        lines.push("");
+        lines.push("- Confirmed: " + (val("confirmed") ? "yes" : "no — confirm in chat first"));
+        lines.push("");
+        lines.push("### Workflow");
+        lines.push(val("workflowNote") || "(empty)");
+        lines.push("");
+        lines.push("### Intake recap");
+        lines.push("- Tenant code: " + (val("tenant") || ""));
+        lines.push("- Facility code: " + (val("facility") || ""));
+        lines.push("- Channel code: " + (val("channel") || ""));
+        lines.push("- Server: " + (val("server") || ""));
+        lines.push("");
+        lines.push("### What to do");
+        lines.push("1. Trace code for this flow (Controller → Handler → Service → DAO).");
+        lines.push("2. Run **read-only** MySQL via MCP (`SELECT` / `EXPLAIN SELECT`); scope by tenant; use LIMIT.");
+        lines.push("3. Put **SQL**, **result markdown tables**, and short **analysis** in your reply. Ask user to validate.");
+        lines.push("4. End with this JSON (fills Phase 3 in the HTML):");
+        lines.push("");
+        lines.push("```json");
+        lines.push("{");
+        lines.push('  "onCallWorkflowVersion": 1,');
+        lines.push('  "targetPhase": 3,');
+        lines.push('  "fields": {');
+        lines.push('    "queries": "SQL text run",');
+        lines.push('    "results": "Markdown tables + key rows",');
+        lines.push('    "validation": "Questions / what user should verify"');
+        lines.push("  }");
+        lines.push("}");
+        lines.push("```");
+        return lines.join("\n");
+      }
+
+      function buildPhase3Prompt() {
+        var lines = [];
+        lines.push("debug on-call");
+        lines.push("");
+        lines.push("## Phase 3 — DB + validation (from on-call-workflow.html)");
+        lines.push("Follow **production-server-debug**. User validated or questioned DB context below.");
+        lines.push("");
+        lines.push("### Queries");
+        lines.push("```sql");
+        lines.push(val("queries") || "-- none");
+        lines.push("```");
+        lines.push("");
+        lines.push("### Results");
+        lines.push(val("results") || "(empty)");
+        lines.push("");
+        lines.push("### User validation");
+        lines.push(val("validation") || "(empty)");
+        lines.push("");
+        lines.push("### What to do");
+        lines.push("1. Give **RCA** (separate proven vs likely).");
+        lines.push("2. Propose a **safe workaround** to unblock.");
+        lines.push("3. Draft **Jira Bug** (project Uniware / UN): title, description, area label (WMS/OMS), and optional priority/labels. In **jiraBody**, include sections for **Kapture ticket id**, **logs** (excerpt), **executed SQL + query output** (from this phase), RCA, workaround, and environment — see **production-server-debug** Phase 4.");
+        lines.push("4. End with this JSON (fills Phase 4):");
+        lines.push("");
+        lines.push("```json");
+        lines.push("{");
+        lines.push('  "onCallWorkflowVersion": 1,');
+        lines.push('  "targetPhase": 4,');
+        lines.push('  "fields": {');
+        lines.push('    "rca": "...",');
+        lines.push('    "workaround": "...",');
+        lines.push('    "jiraTitle": "...",');
+        lines.push('    "jiraPriority": "optional e.g. High",');
+        lines.push('    "jiraArea": "WMS or OMS",');
+        lines.push('    "jiraBody": "..."');
+        lines.push("  }");
+        lines.push("}");
+        lines.push("```");
+        return lines.join("\n");
+      }
+
+      function truncateBlock(label, text, maxLen) {
+        var t = String(text || "").trim();
+        if (!t) return "";
+        if (t.length <= maxLen) return t;
+        return t.slice(0, maxLen) + "\n\n… (" + label + " truncated — paste full text from the form if needed)";
+      }
+
+      function assembleJiraDescriptionFromEvidence() {
+        var parts = [];
+        parts.push("## Kapture ticket");
+        parts.push(val("kaptureTicket") ? val("kaptureTicket") : "(none — add if applicable)");
+        parts.push("");
+        parts.push("## Environment");
+        parts.push(
+          "- Tenant: " + (val("tenant") || "—") +
+            "\n- Facility: " + (val("facility") || "—") +
+            "\n- Channel: " + (val("channel") || "—") +
+            "\n- Server: " + (val("server") || "—") +
+            (val("window") ? "\n- Time window: " + val("window") : "")
+        );
+        parts.push("");
+        parts.push("## Logs / intake (excerpt)");
+        parts.push(
+          truncateBlock(
+            "Logs",
+            val("kaptureNotesFormatted") || val("narrative") || val("kaptureNotesRaw"),
+            12000
+          ) || "(none)"
+        );
+        parts.push("");
+        parts.push("## Executed queries");
+        parts.push("```sql");
+        parts.push(val("queries") || "-- none");
+        parts.push("```");
+        parts.push("");
+        parts.push("## Query output / results");
+        parts.push(truncateBlock("Results", val("results"), 12000) || "(none)");
+        parts.push("");
+        if (val("validation")) {
+          parts.push("## Validation notes");
+          parts.push(val("validation"));
+          parts.push("");
+        }
+        parts.push("## Root cause");
+        parts.push(val("rca") || "(fill)");
+        parts.push("");
+        parts.push("## Workaround");
+        parts.push(val("workaround") || "(fill)");
+        return parts.join("\n");
+      }
+
+      function buildPhase4Prompt() {
+        var lines = [];
+        lines.push("debug on-call");
+        lines.push("");
+        lines.push("## Phase 4 — Final handoff (from on-call-workflow.html)");
+        lines.push("");
+        lines.push("Follow **production-server-debug** Phase 4 (Jira Bug draft + human review before createJiraIssue).");
+        lines.push("");
+        lines.push("### Evidence available in the form (ensure Jira description reflects these if filing an issue)");
+        lines.push("- Kapture ticket id: " + (val("kaptureTicket") || "(not set)"));
+        lines.push("");
+        lines.push("### Queries executed (Phase 3)");
+        lines.push("```sql");
+        lines.push(val("queries") || "-- none");
+        lines.push("```");
+        lines.push("");
+        lines.push("### Query output (Phase 3)");
+        lines.push(val("results") || "(empty)");
+        lines.push("");
+        lines.push("### RCA");
+        lines.push(val("rca") || "(empty)");
+        lines.push("");
+        lines.push("### Workaround");
+        lines.push(val("workaround") || "(empty)");
+        lines.push("");
+        lines.push("### Jira Bug — draft (review each field with the user before any create)");
+        lines.push("- **Title:** " + (val("jiraTitle") || val("linearTitle") || ""));
+        lines.push("- **Priority (optional):** " + (val("jiraPriority") || val("linearPriority") || ""));
+        lines.push("- **Area (WMS / OMS label):** " + (val("jiraArea") || val("linearTeam") || ""));
+        lines.push("- **Description:**");
+        lines.push(val("jiraBody") || val("linearBody") || "");
+        lines.push("");
+        lines.push("### What to do");
+        lines.push("1. If an issue should **not** be filed, say why and stop.");
+        lines.push("2. If an issue **should** be filed: ensure **description** includes Kapture id, logs (or excerpt), **queries + output**, RCA, workaround, and environment — edit the draft with the user as needed.");
+        lines.push("3. Obtain **explicit human approval** for **title**, **description**, **area (WMS/OMS)**, and any of **priority**, **labels** (show each; user approves or edits each before proceeding).");
+        lines.push("4. Only **after** that sign-off, create the Bug in Jira project **Uniware** (`UN`) via Atlassian MCP `createJiraIssue`.");
+        lines.push("5. Optional: reply with the new Jira **key** when created (e.g. UN-1234).");
+        return lines.join("\n");
+      }
+
+      function buildFullPrompt() {
+        var lines = [];
+        lines.push("debug on-call");
+        lines.push("");
+        lines.push("## Phase 1 — Intake");
+        lines.push("- Tenant code: " + (val("tenant") || ""));
+        lines.push("- Facility code: " + (val("facility") || ""));
+        lines.push("- Channel code: " + (val("channel") || ""));
+        lines.push("- Server: " + (val("server") || ""));
+        if (val("window")) lines.push("- Time window: " + val("window"));
+        lines.push("");
+        lines.push("## Issue narrative");
+        lines.push(buildIssueNarrativeForPrompt());
+        lines.push("");
+        lines.push("## Workflow mode");
+        lines.push("- Use chat-driven phases 2–4 (identify workflow, debug via SQL/log/code/Jira references, RCA/workaround/Jira Bug draft).");
+        lines.push("- Start each phase with one line explaining what is being done.");
+        lines.push("- Enforce: Executed -> Output -> Analysis -> Step summary in chat, then exactly ONE AskQuestion (allow_multiple: true). Never two panels per turn.");
+        lines.push("- Merge all next paths into that single AskQuestion: SQL, logs, code, similar Jira Bugs, phase navigation, Finish debugging.");
+        lines.push("- Do not call AskQuestion until Output has substantive evidence (no 'presenting findings' without content).");
+        lines.push("");
+        if (getFeedbackRating() || val("feedbackComments")) {
+          lines.push("## Phase 5 feedback");
+          lines.push("- Feedback: " + (getFeedbackRating() || ""));
+          lines.push("- Comments: " + (val("feedbackComments") || ""));
+          lines.push("");
+        }
+        lines.push("---");
+        lines.push("Follow production-server-debug skill.");
+        return lines.join("\n");
+      }
+
+      function submitFeedbackToSeaTable() {
+        save();
+        var ticket = val("kaptureTicket");
+        var rating = getFeedbackRating();
+        var comments = val("feedbackComments");
+        var fetchTs = getFetchTimestamp(ticket);
+        var timeTaken = fetchTs != null ? formatDurationHMS(Date.now() - fetchTs) : "NA";
+        if (!ticket) {
+          showToast("Set Kapture ticket ID in Phase 1 first", true);
+          return;
+        }
+        if (!rating) {
+          showToast("Choose Satisfied or Improvement needed first", true);
+          return;
+        }
+        var url = KAPTURE_BRIDGE_URL + "/feedback";
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ticket_id: ticket,
+            feedback: rating,
+            comments: comments || "",
+            time_taken: timeTaken
+          })
+        })
+          .then(function (r) {
+            return r.text().then(function (txt) {
+              var j = null;
+              try {
+                j = txt ? JSON.parse(txt) : null;
+              } catch (e) {
+                j = null;
+              }
+              if (!r.ok) {
+                var errMsg = (j && j.error) ? j.error : txt || r.statusText;
+                throw new Error(errMsg || "Request failed");
+              }
+              if (j && j.ok === false) throw new Error(j.error || "SeaTable append failed");
+              markFeedbackSubmittedForTicket(ticket);
+              showToast("Feedback saved to SeaTable");
+              onClearSavedFields();
+            });
+          })
+          .catch(function (err) {
+            var msg =
+              String(err.message || err) +
+              " — Start bridge (same as Fetch notes): python3 skills-under-poc/production-server-debug/kapture_ticket_notes.py --serve";
+            showToast(msg, true);
+          });
+      }
+
+      document.querySelectorAll("[data-submit-phase]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          save();
+          var text = buildPhase1Prompt();
+          copyText(text, function () {
+            guideWorkflowStep("afterSubmit1");
+          });
+        });
+      });
+
+      document.querySelectorAll("[data-apply-phase]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var phase = btn.getAttribute("data-apply-phase");
+          var ta = document.getElementById("agentReply" + phase);
+          var raw = ta ? ta.value : "";
+          try {
+            var parsed = extractWorkflowJson(raw);
+            if (!parsed) throw new Error("No valid ```json``` block found");
+            applyFromParsed(parsed);
+            var tp = parsed.targetPhase;
+            if (tp === 2) guideWorkflowStep("afterApplyToPhase2");
+            else if (tp === 3) guideWorkflowStep("afterApplyToPhase3");
+            else if (tp === 4) guideWorkflowStep("afterApplyToPhase4");
+          } catch (err) {
+            showNextActionGuide(btn, {
+              title: "Could not apply JSON",
+              body: err.message || String(err),
+              isErr: true
+            });
+          }
+        });
+      });
+
+      function onCopyFullPrompt() {
+        save();
+        copyText(buildFullPrompt(), function () {
+          clearNextActionGuide();
+        });
+      }
+
+      function onClearSavedFields() {
+        var ticket = val("kaptureTicket");
+        if (hasKaptureNotesContent() && !isFeedbackSubmittedForTicket(ticket)) {
+          showToast("Submit feedback to SeaTable before clearing fetched notes.", true);
+          return;
+        }
+        try {
+          WORKFLOW_LS_PURGE_KEYS.forEach(function (k) {
+            localStorage.removeItem(k);
+          });
+          if (ticket) localStorage.removeItem(feedbackSubmittedKey(ticket));
+        } catch (e) {}
+        clearFetchTimestamps();
+        FORM_IDS.forEach(function (id) {
+          var el = document.getElementById(id);
+          if (!el) return;
+          if (el.type === "checkbox") el.checked = false;
+          else el.value = "";
+        });
+        REPLY_IDS.forEach(function (id) {
+          var el = document.getElementById(id);
+          if (el) el.value = "";
+        });
+        setFeedbackRating("");
+        syncPhase5TicketBanner();
+        COLLAPSIBLE_PHASE_NUMS.forEach(function (n) {
+          phase234UserExpand[n] = false;
+          phase234ForceHide[n] = true;
+        });
+        refreshPhaseCollapseUI();
+        guideWorkflowStep("cleared");
+      }
+
+      ["copyPrompt", "copyPromptFab"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener("click", onCopyFullPrompt);
+      });
+
+      ["clearStored", "clearStoredFab"].forEach(function (id) {
+        var el = document.getElementById(id);
+        if (el) el.addEventListener("click", onClearSavedFields);
+      });
+
+      function htmlToPlainText(s) {
+        if (!s) return "";
+        return String(s)
+          .replace(/\r\n/g, "\n")
+          .replace(/<br\s*\/?>/gi, "\n")
+          .replace(/<\/(p|div|tr|h[1-6]|li)\s*>/gi, "\n")
+          .replace(/<[^>]+>/g, "")
+          .replace(/&nbsp;/gi, " ")
+          .replace(/&amp;/gi, "&")
+          .replace(/&lt;/gi, "<")
+          .replace(/&gt;/gi, ">")
+          .replace(/&#(\d+);/g, function (_, num) {
+            var c = parseInt(num, 10);
+            return c >= 32 && c < 0x110000 ? String.fromCharCode(c) : "";
+          })
+          .replace(/\n{3,}/g, "\n\n")
+          .trim();
+      }
+
+      function extractCodesFromNotesText(text) {
+        var out = { tenant: "", facility: "", channel: "" };
+        if (!text || !String(text).trim()) return out;
+        var s = String(text);
+
+        function first(patterns) {
+          for (var i = 0; i < patterns.length; i++) {
+            var m = s.match(patterns[i]);
+            if (m && m[1]) {
+              var v = String(m[1]).trim();
+              if (v && v.length <= 120) return v;
+            }
+          }
+          return "";
+        }
+
+        out.tenant = first([
+          /\btenant\s*(?:code|id)?\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)\b/i,
+          /\btenantcode\b\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)/i
+        ]);
+        out.facility = first([
+          /\bfacility\s*(?:code|id)?\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)\b/i,
+          /\bfacilitycode\b\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)/i,
+          /(?:^|[\s,;|])\bfc\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)\b/i
+        ]);
+        out.channel = first([
+          /\bchannel\s*(?:code|id)?\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)\b/i,
+          /\bchannelcode\b\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)/i,
+          /(?:^|[\s,;|])\bch\s*[:=\-–—]\s*([A-Za-z0-9_.][A-Za-z0-9_.\-]*)\b/i
+        ]);
+        return out;
+      }
+
+      function prefillCodesIfEmpty(codes) {
+        if (codes.tenant && !val("tenant")) setVal("tenant", codes.tenant);
+        if (codes.facility && !val("facility")) setVal("facility", codes.facility);
+        if (codes.channel && !val("channel")) setVal("channel", codes.channel);
+      }
+
+      function noteHasBody(n) {
+        return htmlToPlainText(String((n && n.detail) || "").trim()).length > 0;
+      }
+
+      function filterNotesWithBody(notes) {
+        return (notes || []).filter(noteHasBody);
+      }
+
+      function formatNotesHumanReadable(nonEmptyNotes, totalFromApi) {
+        var lines = [];
+        var shown = nonEmptyNotes.length;
+        var head = "Kapture notes (" + shown + " with text";
+        if (totalFromApi != null && totalFromApi !== shown) {
+          head += ", " + totalFromApi + " objects in API response";
+        }
+        head += ")";
+        lines.push(head);
+        lines.push("");
+        nonEmptyNotes.forEach(function (n, i) {
+          var titleBits = ["Note " + (i + 1)];
+          if (n.id != null && n.id !== "") titleBits.push("id " + n.id);
+          if (n.creatorName) titleBits.push("by " + n.creatorName);
+          if (n.date) titleBits.push(n.date);
+          lines.push(titleBits.join(" · "));
+          lines.push("");
+          lines.push(htmlToPlainText(String((n.detail || "").trim())));
+          if (i < nonEmptyNotes.length - 1) {
+            lines.push("");
+            lines.push("— — —");
+            lines.push("");
+          }
+        });
+        return lines.join("\n");
+      }
+
+      document.getElementById("fetchKapture").addEventListener("click", function () {
+        var ticketId = val("kaptureTicket");
+        if (!ticketId) {
+          showNextActionGuide(document.getElementById("fetchKapture"), {
+            title: "Ticket ID needed",
+            body: "Enter a Kapture ticket id (e.g. UC877687), then click Fetch notes.",
+            isErr: true
+          });
+          return;
+        }
+        var btn = document.getElementById("fetchKapture");
+        var original = btn.textContent;
+        btn.disabled = true;
+        btn.textContent = "Fetching…";
+
+        fetch(KAPTURE_BRIDGE_URL + "/notes?ticket_id=" + encodeURIComponent(ticketId), {
+          method: "GET",
+          headers: { "Accept": "application/json" }
+        }).then(function (resp) {
+          return resp.json().then(function (body) {
+            return { ok: resp.ok, status: resp.status, body: body };
+          }).catch(function () {
+            return { ok: false, status: resp.status, body: { error: "Non-JSON response (HTTP " + resp.status + ")" } };
+          });
+        }).then(function (res) {
+          if (!res.ok) throw new Error((res.body && res.body.error) || ("HTTP " + res.status));
+          var notes = (res.body && res.body.notes) || [];
+          if (!notes.length) {
+            showNextActionGuide(document.getElementById("fetchKapture"), {
+              title: "No notes",
+              body: "No notes returned for " + ticketId + ". Check the id or bridge response.",
+              isErr: true
+            });
+            return;
+          }
+          setVal("kaptureNotesRaw", JSON.stringify(notes, null, 2));
+          var nonEmpty = filterNotesWithBody(notes);
+          var blob = nonEmpty
+            .map(function (n) {
+              return htmlToPlainText(String((n.detail || "").trim()));
+            })
+            .join("\n");
+          prefillCodesIfEmpty(extractCodesFromNotesText(blob));
+          setVal("kaptureNotesFormatted", formatNotesHumanReadable(nonEmpty, notes.length));
+          setFetchTimestamp(ticketId, Date.now());
+          save();
+          guideWorkflowStep("afterFetchKapture");
+        }).catch(function (err) {
+          showNextActionGuide(document.getElementById("fetchKapture"), {
+            title: "Kapture fetch failed",
+            body: (err.message || String(err)) + " — Is the bridge running? (python … --serve)",
+            isErr: true
+          });
+        }).then(function () {
+          btn.disabled = false;
+          btn.textContent = original;
+        });
+      });
+
+      var assembleJiraBtn = document.getElementById("assembleJiraBody") || document.getElementById("assembleLinearBody");
+      if (assembleJiraBtn) {
+        assembleJiraBtn.addEventListener("click", function () {
+          setVal("jiraBody", assembleJiraDescriptionFromEvidence());
+          save();
+          showToast("Jira description assembled from evidence — edit, then confirm each field with the agent before create");
+        });
+      }
+
+      load();
+      syncPhase5TicketBanner();
+      refreshPhaseCollapseUI();
+      setTimeout(function () {
+        guideWorkflowStep("init");
+      }, 150);
+
+      COLLAPSIBLE_PHASE_NUMS.forEach(function (n) {
+        var b = document.getElementById("phase" + n + "-bar");
+        if (b) {
+          b.addEventListener("click", function (e) {
+            onPhase234BarClick(n, e);
+          });
+        }
+      });
+      var expandBtn = document.getElementById("expandPhases234");
+      if (expandBtn) expandBtn.addEventListener("click", expandAllPhases234);
+      var collapseBtn = document.getElementById("collapsePhases234");
+      if (collapseBtn) collapseBtn.addEventListener("click", collapseAllPhases234);
+
+      FORM_IDS.concat(REPLY_IDS).forEach(function (id) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.addEventListener("input", save);
+        el.addEventListener("change", save);
+        if (id === "kaptureNotesFormatted" || id === "kaptureNotesRaw") {
+          el.addEventListener("input", onKaptureNotesInput);
+          el.addEventListener("change", onKaptureNotesInput);
+        }
+        if (id === "kaptureTicket") {
+          el.addEventListener("input", syncPhase5TicketBanner);
+          el.addEventListener("change", syncPhase5TicketBanner);
+        }
+      });
+
+      document.querySelectorAll('input[name="feedbackQuality"]').forEach(function (r) {
+        r.addEventListener("change", function () {
+          refreshFeedbackSegments();
+          save();
+        });
+      });
+
+      document.getElementById("submitFeedbackSeaTable").addEventListener("click", submitFeedbackToSeaTable);
+
+      document.getElementById("completeDebuggingFab").addEventListener("click", function () {
+        var sec = document.getElementById("phase5");
+        if (sec) {
+          sec.scrollIntoView({ behavior: "smooth", block: "start" });
+          var first = sec.querySelector("textarea, input, button, select");
+          if (first && first.focus) setTimeout(function () { first.focus(); }, 400);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

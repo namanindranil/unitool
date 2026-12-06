@@ -1,0 +1,7 @@
+# Shared code clones the platform keeps for every skill run. Users never need their own GitHub access.
+# The platform's machine credentials (pilot: the owner's SSH key; production: a read-only deploy key) pull them.
+uniware:
+  url: git@github.com:devops-unicommerce/Uniware.git
+  branch: production
+  path: ${DATA_DIR}/repos/uniware
+  refresh_minutes: 10

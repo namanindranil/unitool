@@ -1,0 +1,62 @@
+# Workflow registry for production-server-debug.
+# Developers: copy workflows/_template, edit WORKFLOW.md, add a row here, run scripts/validate_workflows.py
+
+workflows:
+  - id: _generic
+    title: Generic production debugging (default)
+    class: any
+    attach_phases: [2, 3, 4]
+    priority: 0
+    owner: platform-oncall
+    last_reviewed: "2026-05-20"
+    jira_area: []
+    triggers:
+      keywords: []
+      apis: []
+      entities: []
+    path: workflows/_generic/WORKFLOW.md
+
+  - id: inventory-mismatch
+    title: Inventory mismatch (facility / SKU)
+    class: data-inconsistency
+    attach_phases: [3]
+    priority: 10
+    owner: wms-oncall
+    last_reviewed: "2026-05-20"
+    jira_area: [WMS]
+    triggers:
+      keywords:
+        - inventory mismatch
+        - quantity mismatch
+        - inventory_map
+        - item_type_inventory
+        - sanity
+        - blocked quantity
+        - quantity_not_found
+        - snapshot_transaction
+        - item_type_inventory_snapshot
+      apis: []
+      entities: [item_type_id, facility_id, sku]
+    path: workflows/inventory-mismatch/WORKFLOW.md
+
+  - id: b2b-cancellation
+    title: B2B order cancellation state trace
+    class: stuck-state-machine
+    attach_phases: [2, 3]
+    priority: 10
+    owner: oms-oncall
+    last_reviewed: "2026-05-20"
+    jira_area: [OMS]
+    triggers:
+      keywords:
+        - b2b cancel
+        - cancellation stuck
+        - cannot cancel
+        - order cancel
+        - cancelQtyByState
+        - cancellable qty
+      apis:
+        - /data/oms/b2b/sale-order/cancel
+        - SaleOrderServiceImpl.cancelSaleOrderB2B
+      entities: [sale_order_id, sale_order_code, sale_order_item_code]
+    path: workflows/b2b-cancellation/WORKFLOW.md

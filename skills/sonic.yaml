@@ -1,0 +1,24 @@
+id: sonic
+name: CR solutioning
+mark: CR
+description: Classify a Client Request, ask for what is missing, and solution it into a doc and a Jira status comment.
+# The playbook appended to the system prompt, and the folder the agent may read for files it references.
+entry: ${PLAYBOOKS_DIR}/sonic/SKILL.md
+skill_dir: ${PLAYBOOKS_DIR}/sonic
+model: claude-sonnet-5-5   # half the price of Opus 5.5 on every token type
+effort: medium
+repos: [uniware]
+mcp_servers: [mysql-agent]          # copied from ~/.claude.json at run time
+tools:
+  - mcp__mysql-agent__list_catalog_servers
+  - mcp__mysql-agent__connect_mysql
+  - mcp__mysql-agent__execute_query
+  - mcp__mysql-agent__list_connections
+  - mcp__mysql-agent__switch_connection
+  - mcp__mysql-agent__disconnect_connection
+atlassian_read: true
+attachments: true                    # allow the Jira attachment download + converter commands
+proposals: [jira_comment]
+starter_prompts:
+  - Run on CR-5908
+  - What changed on CR-5601 since the last run?

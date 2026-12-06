@@ -1,0 +1,267 @@
+# Unitool
+
+Unitool is an internal Unicommerce web app for running Uniware skills from a chat. People sign in with Google, chat the way they would in claude.ai, and see only the skills their role allows. Two skills ship today:
+
+| Skill | What it does | Reads from |
+|---|---|---|
+| **CR solutioning** (sonic) | Classifies a Jira Client Request, asks for what is missing, and solutions it into a doc and a status comment | Jira, MySQL replicas, Uniware code |
+| **On-call debug** | Debugs a production issue from a Kapture ticket and drafts the reply or a Jira bug | Kapture, Unitrail logs, MySQL replicas, Uniware code |
+
+Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claude-code) with the skill's playbook. The safety rules and access checks are enforced by the platform, not left to the model.
+
+---
+
+## Contents
+
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Safety model](#safety-model)
+- [Knowledge base](#knowledge-base)
+- [Quick start (local pilot)](#quick-start-local-pilot)
+- [Configuration](#configuration)
+- [Adding or changing a skill](#adding-or-changing-a-skill)
+- [Project layout](#project-layout)
+- [Tests](#tests)
+- [Going to production](#going-to-production)
+- [Known limits](#known-limits)
+
+## Features
+
+**Sign-in and access**
+- Google sign-in, limited to one Workspace domain (`@unicommerce.com`). The people listed in `ADMIN_EMAILS` are admins, and admins can make others admins.
+- Role-based access: each role has a set of skills, and admins can give one person an extra skill. Users can request a locked skill, and admins grant or decline it.
+
+**Chat**
+- One skill per chat. Follow-up messages continue the same Claude session.
+- A live activity panel shows each step: Jira reads, code reads, replica queries, logs, knowledge base lookups.
+- Documents the skill writes appear as download cards, and every proposed Jira comment appears as an Approve card.
+
+**Access to company systems**
+- **Shared reads:** Jira, Confluence, replicas, logs, tickets, and platform-managed code clones. Users need no GitHub access.
+- **Writes go out under the user's own account:** a skill can only propose a Jira comment. Unitool posts it with the user's Jira API token, classic or scoped, stored encrypted, after they click Approve.
+
+**Knowledge base**
+- A knowledge graph shared across all chats. Runs look things up before exploring, and save facts they've verified under strict rules. See [Knowledge base](#knowledge-base).
+
+**Admin**
+- **Users and access:** a role-by-skill grid and pending access requests.
+- **Usage and cost:** per person, per skill and per day, including tokens, cost, the skills each person used and approved writes.
+- **Knowledge:** an interactive graph with Obsidian, GraphML and JSON export.
+- **Audit log:** every run, draft, post, guard block and access change.
+
+**Uniware look:** the black information bar, white header, left icon rail, black primary buttons and blue accents. The logo is the real Uniware "uni" followed by TOOL, with eyes for the O's.
+
+## How it works
+
+```
+browser (React) ──POST message──> FastAPI ──queue──> worker thread
+     ▲                               │                 │ 1. refresh shared code clones (repos.yaml)
+     └────── SSE live events ────────┘                 │ 2. "Known context" from the knowledge base
+                                                       │ 3. claude -p --resume <session> --output-format stream-json
+                                                       │      system prompt = platform contract + skill playbook
+                                                       │      --permission-mode dontAsk + allow-list from skills/<id>.yaml
+                                                       │      MCP: Atlassian (read), mysql-agent, unitrail, kapture,
+                                                       │           platform (propose_jira_comment, kb_search/kb_get/kb_propose)
+                                                       │ 4. events, drafts, files, usage → SQLite → UI
+                                                       └ approved drafts are posted to Jira with the user's own token
+```
+
+- **Platform contract** (`api/platform_api/runner.py`): tells the skill how to behave in chat.
+  - Ask questions in the reply.
+  - Never write to Jira directly, only propose.
+  - Put documents in `./out`.
+  - Keep reads small.
+  - Use the knowledge base.
+- **Cost controls:**
+  - Each skill sets its model and effort (Sonnet 5.5 at medium by default).
+  - Jira issues are fetched with only the fields needed.
+  - Server names come from the run context instead of the full catalog.
+  - Subagents are blocked.
+  - Tool output is capped at 25k tokens.
+  - Each turn is charged only its own share of a resumed session.
+
+## Safety model
+
+| Layer | What it enforces |
+|---|---|
+| `--permission-mode dontAsk` + allow-list | A skill can only call the tools listed in its manifest; everything else is refused |
+| File writes | Only inside the chat's `./out` folder |
+| Jira | No direct writes (comment, edit, transition, create are disallowed). Comments are drafts the user approves; they post under the user's account |
+| Guard hook (`api/platform_api/guard.py`) | Bash only for the Jira attachment download and the converter. MySQL: one read-only statement per call (`SELECT`/`WITH`/`EXPLAIN`/`SHOW`/`DESCRIBE`), connections by catalog `serverName` only, never `readOnly:false`, custom hosts or SSH settings |
+| Access | Every API call checks the user's role and skills; chats and files are visible only to their owner |
+| Audit | Runs, drafts, posts, guard blocks, knowledge saves and rejections, access changes |
+
+The MySQL guard is a second line of defence. The replica users should also have SELECT-only grants.
+
+## Knowledge base
+
+A graph of notes (code components, tables, settings, flows, tickets, incidents, tenants, servers, lessons), each with facts that cite their source. Only admins can see it, under **Admin → Knowledge**. Every skill run can read it and save to it.
+
+- **Reading:** at the start of each turn, the platform adds notes for the tickets, tenants and code names mentioned to the run's context. The agent can also call `kb_search` and `kb_get`. Notes are hints: the agent opens a code fact's cited line before relying on it.
+- **Saving:** the agent calls `kb_propose`, and the platform enforces these rules (`api/platform_api/knowledge.py`):
+
+| Fact | Rule |
+|---|---|
+| Code | Must cite `uniware:<path>:<line>` plus an anchor (method, class or column) that exists near that line; saved automatically, replacing the old fact for the same spot |
+| Business | Must cite a Jira key or Kapture id that the same chat actually read, so stakeholders can see it on the ticket |
+| Tenant | Only tenant to server, with a server from the replica catalog |
+| Anything | Rejected if it looks like personal data, credentials or money figures |
+
+- **Upkeep:**
+  - "Re-check code facts" marks facts stale when their cited code changes.
+  - "Import seed docs" loads the sonic lessons log, the on-call RCA docs and the domain map.
+- **Export:** an Obsidian vault (markdown with `[[links]]`), GraphML or JSON.
+
+## Quick start (local pilot)
+
+**Prerequisites**
+- macOS or Linux with Python 3.10+, Node 18+ and git.
+- [Claude Code](https://docs.claude.com/en/docs/claude-code), installed and logged in (`claude`).
+- In Claude Code (`claude mcp list`):
+  - the **claude.ai Atlassian MCP**, connected
+  - **mysql-agent**, **unitrail** and **kapture**, registered in `~/.claude.json`
+- SSH access to `devops-unicommerce/Uniware`, for the shared code clone.
+
+**Setup**
+
+```bash
+git clone git@github.com:namanindranil/unitool.git
+cd unitool
+cp .env.example .env
+```
+
+Generate the two keys and put them in `.env`, with your email in `ADMIN_EMAILS`:
+
+```bash
+python3 -c "import secrets;from cryptography.fernet import Fernet;print('SECRET_KEY='+secrets.token_urlsafe(32));print('ENC_KEY='+Fernet.generate_key().decode())"
+```
+
+(Install the `cryptography` package first if it's missing: `pip install cryptography`.)
+
+**Run**
+
+```bash
+./run-local.sh
+```
+
+The first run creates `api/.venv`, installs the Python packages, and builds the web app (`web/dist`). Then:
+1. Open http://localhost:8000. Until Google is set up, use the "Local test sign-in" box (`DEV_LOGIN=1`), which only works from the same machine.
+2. On **Admin → Knowledge**, click **Import seed docs**.
+3. On **Connections**, connect your Jira account with an Atlassian API token so the Approve button works.
+4. Start a chat with **CR solutioning** (for example `Run on CR-5840`) or **On-call debug** (`Debug UC958633`).
+
+**Google sign-in**
+1. In Google Cloud console, under APIs and Services, set the OAuth consent screen to **Internal**.
+2. Under Credentials, create an OAuth client ID of type **Web application**, with redirect URI `http://localhost:8000/auth/callback`.
+3. Put the client ID and secret in `.env`, set `DEV_LOGIN=0`, and restart.
+
+**Frontend development:** `cd web && npm run dev` serves on :5173 and forwards `/api` and `/auth` to :8000.
+
+## Configuration
+
+All settings come from `.env`; see `.env.example`.
+
+| Variable | Purpose | Default |
+|---|---|---|
+| `SECRET_KEY` | Signs the session cookie | required |
+| `ENC_KEY` | Fernet key that encrypts users' Jira tokens | required |
+| `ADMIN_EMAILS` | Comma-separated admin emails | none |
+| `ALLOWED_DOMAIN` | Google Workspace domain allowed to sign in | `unicommerce.com` |
+| `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in | empty |
+| `DEV_LOGIN` | Localhost-only test sign-in | `1` |
+| `BASE_URL` | Public URL (https turns on secure cookies) | `http://localhost:8000` |
+| `PORT` | Server port | `8000` |
+| `DATA_DIR` | SQLite database, chat folders, shared code clones | `~/unitool-data` |
+| `PLAYBOOKS_DIR` | Skill playbooks | `./playbooks` |
+| `JIRA_SITE` / `JIRA_CLOUD_ID` | Jira site and cloud id | Unicommerce |
+| `CLAUDE_BIN` / `MODEL` | Claude CLI path and default model | `claude` / `claude-opus-5-5` (skills override) |
+| `WORKERS` / `RUN_TIMEOUT_S` | Parallel runs and per-run timeout | `2` / `2400` |
+| `PLATFORM_ANTHROPIC_API_KEY` | Org API key; empty means the logged-in Claude subscription | empty |
+
+Shared code clones are listed in `repos.yaml` (URL, branch, path, refresh interval).
+
+## Adding or changing a skill
+
+1. Put the playbook under `playbooks/<id>/`.
+2. Add `skills/<id>.yaml`:
+
+```yaml
+id: myskill
+name: My skill
+mark: MS
+description: One line shown in the sidebar.
+model: claude-sonnet-5-5
+effort: medium
+entry: ${PLAYBOOKS_DIR}/myskill/SKILL.md      # appended to the system prompt
+skill_dir: ${PLAYBOOKS_DIR}/myskill           # relative paths in the playbook resolve here
+repos: [uniware]                              # shared code clones from repos.yaml
+mcp_servers: [mysql-agent]                    # names in ~/.claude.json
+tools:                                        # exact MCP tool names it may call
+  - mcp__mysql-agent__execute_query
+atlassian_read: true
+attachments: false                            # allow the Jira attachment download + converter
+proposals: [jira_comment]
+starter_prompts: [Example request]
+```
+
+3. Restart, then give a role the skill under **Admin → Users and access**.
+
+The bundled playbooks are copies:
+- `playbooks/sonic` comes from `uniware-skills/sonic`.
+- `playbooks/oncall` comes from the on-call-debug-agent plugin, without its Python scripts, cookies and data snapshots.
+
+Refresh them from those sources when the skills change.
+
+## Project layout
+
+```
+unitool/
+├── api/                    FastAPI backend
+│   ├── platform_api/
+│   │   ├── main.py         routes: auth, chat, proposals, connections, admin, knowledge
+│   │   ├── runner.py       builds and runs the Claude command for a turn; platform contract
+│   │   ├── worker.py       background runs, events, usage per turn
+│   │   ├── guard.py        PreToolUse hook (Bash and MySQL rules)
+│   │   ├── knowledge.py    knowledge graph, save rules, search, export, seed import
+│   │   ├── proposals_mcp.py  MCP tools: propose_jira_comment, kb_search, kb_get, kb_propose
+│   │   ├── jira.py         post approved comments as the user; markdown to Jira wiki
+│   │   ├── auth.py rbac.py db.py config.py repos.py skills.py steps.py convert.py security.py
+│   └── tests/              pytest suite with a fake claude CLI
+├── web/                    React + Vite frontend
+├── skills/                 skill manifests (sonic.yaml, oncall.yaml)
+├── playbooks/              bundled skill playbooks
+├── repos.yaml              shared code clones
+├── run-local.sh            start locally
+└── .env.example
+```
+
+## Tests
+
+```bash
+cd api && .venv/bin/python -m pytest -q tests
+```
+
+The suite covers:
+- sign-in by domain, roles and access requests
+- full chat turns through a fake `claude`, including resume, drafts, approval and posting as the user, and the scoped-token fallback
+- usage and per-turn cost, the audit log, the event stream
+- every guard rule, markdown to Jira conversion
+- the knowledge base save rules, search, export and seed import
+
+## Going to production
+
+- **Model:** set `PLATFORM_ANTHROPIC_API_KEY` (the org key). Runs stop using an individual's Claude subscription.
+- **Jira reads:** replace the owner's Atlassian connector with a read-only service account.
+- **Hosting:** run on an EC2 instance in the company VPC, behind HTTPS and the VPN.
+  - Set `BASE_URL=https://…`.
+  - Use Postgres through `DATABASE_URL`.
+  - Use a read-only deploy key for `repos.yaml`.
+- **Isolation:** run each turn in its own container that can reach only the hosts it needs.
+- **Slack:** point the Slack bot (sonic-bot) at this API so there's one runtime.
+
+## Known limits
+
+- **Pilot identity:** Jira reads use the owner's claude.ai Atlassian connector, so they appear as that user in Jira. Writes are always the approving user's.
+- **Kibana** is left out of on-call because its `execute_kb_api` tool can write. Unitrail covers logs.
+- **Google Sheets** linked from tickets can't be read. Attach the file instead (.xlsx, .docx and .pptx are converted).
+- **MCP logins:** they belong to the host machine. If a Unitrail or replica password changes, update it in `~/.claude.json` or in mysql-agent's config.

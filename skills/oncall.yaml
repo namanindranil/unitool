@@ -1,0 +1,30 @@
+id: oncall
+name: On-call debug
+mark: OC
+description: Debug a production issue from a Kapture ticket using logs, replica data and code, and draft the reply or a Jira bug.
+entry: ${PLAYBOOKS_DIR}/oncall/debug-oncall/SKILL.md
+skill_dir: ${PLAYBOOKS_DIR}/oncall
+model: claude-sonnet-5-5
+effort: medium
+repos: [uniware]
+mcp_servers: [mysql-agent, unitrail, kapture]   # kibana left out: its execute_kb_api can write
+tools:
+  - mcp__mysql-agent__list_catalog_servers
+  - mcp__mysql-agent__connect_mysql
+  - mcp__mysql-agent__execute_query
+  - mcp__mysql-agent__list_connections
+  - mcp__mysql-agent__switch_connection
+  - mcp__mysql-agent__disconnect_connection
+  - mcp__unitrail__unitrail_query_logs
+  - mcp__unitrail__unitrail_status
+  - mcp__kapture__kapture_get_ticket
+  - mcp__kapture__kapture_get_notes
+  - mcp__kapture__kapture_list_queue_tickets
+  - mcp__kapture__kapture_list_queues
+  - mcp__kapture__kapture_status
+atlassian_read: true
+attachments: false
+proposals: [jira_comment]
+starter_prompts:
+  - Debug UC958633
+  - Orders stuck in PENDING_VERIFICATION for one tenant since 10 am

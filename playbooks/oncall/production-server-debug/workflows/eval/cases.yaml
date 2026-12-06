@@ -1,0 +1,18 @@
+# Routing eval set — run via: python3 scripts/validate_workflows.py --eval
+# symptom: intake text; expected_id: manifest workflow id (or _generic)
+
+cases:
+  - symptom: "SKU ABC shows wrong available qty at facility F1, inventory sanity failed"
+    expected_id: inventory-mismatch
+
+  - symptom: "B2B order SO12345 cancel API returns Invalid quantity, cancellable qty 0"
+    expected_id: b2b-cancellation
+
+  - symptom: "Random 500 on invoice PDF generation, no inventory angle"
+    expected_id: _generic
+
+  - symptom: "Cancel blocked because shipping package is PACKED"
+    expected_id: b2b-cancellation
+
+  - symptom: "item_type_inventory quantity_blocked does not match fulfillable SOIs"
+    expected_id: inventory-mismatch
