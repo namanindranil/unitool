@@ -847,6 +847,25 @@ def admin_kb_note(nid: int, _: User = Depends(require_admin), db: Session = Depe
     return kb.note_detail(db, note)
 
 
+@app.get("/api/admin/kb/search")
+def admin_kb_search(q: str = "", limit: int = 20, _: User = Depends(require_admin), db: Session = Depends(get_db)):
+    return kb.admin_search(db, q[:200], max(1, min(limit, 50)))
+
+
+@app.get("/api/admin/kb/notes/{nid}/export")
+def admin_kb_note_export(nid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
+    from urllib.parse import quote
+    from platform_api.db import KbNote
+    note = db.get(KbNote, nid)
+    if note is None:
+        raise HTTPException(404, "Note not found")
+    name = kb._md_name(note)
+    audit(db, "kb_note_export", user_id=admin.id, target=note.slug, outcome="ok")
+    db.commit()
+    return Response(kb.note_markdown(db, note), media_type="text/markdown; charset=utf-8",
+                    headers={"Content-Disposition": f"attachment; filename=\"note.md\"; filename*=UTF-8''{quote(name)}"})
+
+
 @app.patch("/api/admin/kb/notes/{nid}")
 def admin_kb_note_patch(nid: int, body: KbNotePatch, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     from platform_api.db import KbNote

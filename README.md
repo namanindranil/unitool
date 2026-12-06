@@ -59,7 +59,7 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 - **Users and access:** a role-by-tool grid and pending access requests.
 - **Tools and models:** pick each tool's Claude model from a dropdown (with prices and a recommended tag), and see who changed what and when.
 - **Usage and cost:** per person, per tool and per day, including tokens, cost, the tools each person used and approved writes.
-- **Knowledge:** an interactive graph with Obsidian, GraphML and JSON export.
+- **Knowledge:** an interactive graph with Obsidian, GraphML and JSON export. **Open full view** opens `/admin/knowledge/graph` in a new tab: a full-screen canvas graph with zoom buttons (`+`, `-`, `0` to fit), node names that appear as you zoom in, a search box over titles and note contents (`/` to focus), a read-only note panel with **Export this note** (markdown), and type filters (Support articles and API docs are off by default). The selected note is kept in the URL (`?node=<id>`), so a view can be bookmarked or shared with another admin.
 - **Audit log:** every run, draft, post, guard block and access change.
 
 **Uniware look:** the black information bar, white header, left icon rail, black primary buttons and blue accents. The logo is the real Uniware "uni" followed by TOOL, with eyes for the O's.

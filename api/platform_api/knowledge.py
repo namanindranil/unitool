@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from platform_api.db import KbFact, KbLink, KbNote, RunEvent, now
@@ -392,7 +392,7 @@ def note_detail(db: Session, note: KbNote) -> dict:
     facts = db.scalars(select(KbFact).where(KbFact.note_id == note.id).order_by(KbFact.created_at.desc())).all()
     return {"id": note.id, "slug": note.slug, "title": note.title, "type": note.type, "summary": note.summary,
             "body": note.body, "updatedAt": _iso(note.updated_at),
-            "links": [{"id": n.id, "title": n.title, "type": n.type} for n in neighbours(db, note)],
+            "links": [{"id": n.id, "slug": n.slug, "title": n.title, "type": n.type} for n in neighbours(db, note)],
             "facts": [{"id": f.id, "kind": f.kind, "text": f.text, "sourceType": f.source_type, "sourceRef": f.source_ref,
                        "commit": f.commit_sha, "anchor": f.anchor, "status": f.status, "runId": f.run_id,
                        "userId": f.user_id, "skillId": f.skill_id,
@@ -405,32 +405,75 @@ def _md_name(note: KbNote) -> str:
     return re.sub(r"[\\/:*?\"<>|]", "_", note.title) + ".md"
 
 
+def note_markdown(db: Session, n: KbNote) -> str:
+    """One note as an Obsidian-style markdown file (frontmatter, summary, body, live facts, links)."""
+    facts = db.scalars(select(KbFact).where(KbFact.note_id == n.id, KbFact.status.in_(["active", "stale"]))).all()
+    md = ["---", f"type: {n.type}", f"slug: {n.slug}", f"updated: {n.updated_at.isoformat() if n.updated_at else ''}",
+          f"tags: [{n.type}]", "---", "", f"# {n.title}", ""]
+    if n.summary:
+        md += [n.summary, ""]
+    if n.body:
+        md += [n.body, ""]
+    if facts:
+        md += ["## Facts", ""]
+        for f in facts:
+            sha = f" @{f.commit_sha[:8]}" if f.commit_sha else ""
+            md.append(f"- {f.text} — *{f.source_type}: {f.source_ref}{sha}*" + (" **(stale)**" if f.status == "stale" else ""))
+        md.append("")
+    links = neighbours(db, n)
+    if links:
+        md += ["## Links", "", *[f"- [[{x.title}]]" for x in links], ""]
+    return "\n".join(md)
+
+
 def export_vault(db: Session) -> bytes:
     notes = db.scalars(select(KbNote).where(KbNote.archived == False)).all()  # noqa: E712
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         index = ["# Unitool knowledge", ""]
         for n in sorted(notes, key=lambda x: (x.type, x.title.lower())):
-            facts = db.scalars(select(KbFact).where(KbFact.note_id == n.id, KbFact.status.in_(["active", "stale"]))).all()
-            md = ["---", f"type: {n.type}", f"slug: {n.slug}", f"updated: {n.updated_at.isoformat() if n.updated_at else ''}",
-                  f"tags: [{n.type}]", "---", "", f"# {n.title}", ""]
-            if n.summary:
-                md += [n.summary, ""]
-            if n.body:
-                md += [n.body, ""]
-            if facts:
-                md += ["## Facts", ""]
-                for f in facts:
-                    sha = f" @{f.commit_sha[:8]}" if f.commit_sha else ""
-                    md.append(f"- {f.text} — *{f.source_type}: {f.source_ref}{sha}*" + (" **(stale)**" if f.status == "stale" else ""))
-                md.append("")
-            links = neighbours(db, n)
-            if links:
-                md += ["## Links", "", *[f"- [[{x.title}]]" for x in links], ""]
-            z.writestr(f"{n.type}/{_md_name(n)}", "\n".join(md))
+            z.writestr(f"{n.type}/{_md_name(n)}", note_markdown(db, n))
             index.append(f"- [[{n.title}]] ({n.type})")
         z.writestr("index.md", "\n".join(index) + "\n")
     return buf.getvalue()
+
+
+HL_START, HL_END = "\u0002", "\u0003"     # snippet highlight markers; the UI turns them into <mark>
+
+
+def admin_search(db: Session, query: str, limit: int = 20) -> list[dict]:
+    """Admin graph search: title matches first, then full-text matches on summary, body and facts (with a snippet)."""
+    q = query.strip()
+    if not q:
+        return []
+    hits: list[dict] = []
+    seen: set[int] = set()
+
+    def add(n: KbNote, where: str, snippet: str = "") -> None:
+        if n.id not in seen and len(hits) < limit:
+            seen.add(n.id)
+            hits.append({"id": n.id, "slug": n.slug, "title": n.title, "type": n.type, "match": where, "snippet": snippet})
+
+    like = "%" + q.replace("\\", "").replace("%", "").replace("_", "\\_") + "%"
+    titled = db.scalars(select(KbNote).where(KbNote.archived == False, KbNote.title.ilike(like, escape="\\"))  # noqa: E712
+                        .limit(limit * 3)).all()
+    for n in sorted(titled, key=lambda n: (not n.title.lower().startswith(q.lower()), len(n.title))):
+        add(n, "title")
+    words = [w for w in re.findall(r"[A-Za-z0-9_]+", q) if w][:8]
+    if len(hits) < limit and words and _is_sqlite(db):
+        match = " AND ".join('"' + w + '"*' for w in words)
+        try:
+            rows = db.execute(text("SELECT slug, snippet(kb_fts, 2, :a, :b, '…', 14) FROM kb_fts WHERE kb_fts MATCH :m "
+                                   "ORDER BY bm25(kb_fts, 0, 5.0, 1.0) LIMIT :n"),
+                              {"a": HL_START, "b": HL_END, "m": match, "n": limit * 3}).all()
+        except Exception:      # an odd query FTS cannot parse: title matches are enough
+            rows = []
+        notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_([r[0] for r in rows]),
+                                                                    KbNote.archived == False))}  # noqa: E712
+        for slug, snip in rows:
+            if slug in notes:
+                add(notes[slug], "content", " ".join(snip.split())[:300])
+    return hits
 
 
 def export_graphml(db: Session) -> str:

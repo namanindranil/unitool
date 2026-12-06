@@ -204,3 +204,39 @@ def test_docsites_sidebar_and_markdown():
     md = docsites._md('<h2 id="a"><a href="#a" class="anchor"></a>Brief</h2><p>Hello <b>World</b></p><ul><li>one</li></ul>')
     assert "## Brief" in md and "**World**" in md and "* one" in md
     assert docsites._slug_for("https://support.unicommerce.com/index.php/knowledge-base/po-edit/", "support") == "doc/support/po-edit"
+
+
+def test_admin_search_and_note_export(client_for, kbdb):
+    from platform_api import knowledge as kb
+    db, _, _ = kbdb
+    a = kb.upsert_note(db, "doc", "PO Edit After Approval", summary="Support portal: edit a purchase order",
+                       body="Admins can amend quantities on an approved purchase order before GRN.")
+    b = kb.upsert_note(db, "topic", "Purchase orders")
+    kb.link(db, a, b, "part_of")
+    db.flush()
+    kb.index_note(db, a)
+    kb.index_note(db, b)
+    db.commit()
+    admin = client_for("boss@unicommerce.com")
+    member = client_for("member@unicommerce.com")
+    assert member.get("/api/admin/kb/search?q=po").status_code == 403
+    assert admin.get("/api/admin/kb/search?q=").json() == []
+
+    hits = admin.get("/api/admin/kb/search?q=purchase").json()
+    by_title = {h["title"]: h for h in hits}
+    assert hits[0]["title"] == "Purchase orders" and hits[0]["match"] == "title"     # starts-with title first
+    assert by_title["PO Edit After Approval"]["match"] == "content"
+    assert "\u0002" in by_title["PO Edit After Approval"]["snippet"]                 # highlight markers
+
+    hits = admin.get("/api/admin/kb/search?q=amend quant").json()                     # prefix + AND across words
+    assert [h["title"] for h in hits] == ["PO Edit After Approval"]
+    assert admin.get('/api/admin/kb/search?q="(*').status_code == 200                 # FTS syntax can't break it
+
+    detail = admin.get(f"/api/admin/kb/notes/{a.id}").json()
+    assert detail["links"][0]["slug"] == "topic/Purchase-orders"
+    assert member.get(f"/api/admin/kb/notes/{a.id}/export").status_code == 403
+    r = admin.get(f"/api/admin/kb/notes/{a.id}/export")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/markdown")
+    assert "PO%20Edit%20After%20Approval.md" in r.headers["content-disposition"]
+    assert r.text.startswith("---\ntype: doc\n") and "# PO Edit After Approval" in r.text and "[[Purchase orders]]" in r.text
+    assert admin.get("/api/admin/kb/notes/999999/export").status_code == 404

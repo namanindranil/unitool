@@ -2,33 +2,18 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
 import { ago, api } from "../api";
 import { Alert, Download, External } from "../components/Icons";
+import { colorOf, DEFAULT_HIDDEN, Fact, GNode, Graph, GROUP_COLORS, GROUP_LABEL, groupOf, labelOf, Note, visibleNodes } from "../lib/kb";
 
-type GNode = { id: number; slug: string; title: string; type: string; facts: number; stale: number; updatedAt: string | null };
-type GEdge = { source: number; target: number; rel: string };
-type Stats = { notes: number; links: number; facts: number; stale: number; lookups7d: number; saved7d: number; rejected7d: number };
-type Graph = { nodes: GNode[]; edges: GEdge[]; stats: Stats };
-type Fact = { id: number; kind: string; text: string; sourceType: string; sourceRef: string; commit: string; anchor: string; status: string; skillId: string; createdAt: string | null };
-type Note = { id: number; slug: string; title: string; type: string; summary: string; body: string; updatedAt: string | null; links: { id: number; title: string; type: string }[]; facts: Fact[] };
 type SimNode = GNode & SimulationNodeDatum;
 type SimLink = SimulationLinkDatum<SimNode> & { rel: string };
 
-// Categorical colors, distinct in lightness as well as hue.
-const TYPE_COLORS: Record<string, string> = {
-  code_component: "#5d3c8c", table: "#1f87c2", setting: "#946500", flow: "#8a5fa8", lesson: "#c89211",
-  ticket: "#336918", incident_pattern: "#b71c1c", tenant: "#0b6e6e", server: "#424242", domain: "#4a2674",
-  runbook: "#84a436", topic: "#8d8d8d", doc: "#1f6fc5",
-};
-const TYPE_LABEL: Record<string, string> = {
-  code_component: "Code", table: "Table", setting: "Setting", flow: "Flow", lesson: "Lesson", ticket: "Ticket",
-  incident_pattern: "Incident", tenant: "Tenant", server: "Server", domain: "Module", runbook: "Runbook", topic: "Topic", doc: "Doc",
-};
 const W = 1000, H = 640;
 
 export function Knowledge() {
   const [g, setG] = useState<Graph | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [note, setNote] = useState<Note | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(new Set(["doc"]));     // ~1,100 help pages: off by default
+  const [hidden, setHidden] = useState<Set<string>>(new Set(DEFAULT_HIDDEN));     // ~1,100 help pages: off by default
   const [sites, setSites] = useState<{ state: string; site: string; done: number; total: number; created: number; updated: number; errors: string[] } | null>(null);
   const [query, setQuery] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);
@@ -51,9 +36,10 @@ export function Knowledge() {
   }, [load]);
   useEffect(() => { if (selected != null) api.get<Note>(`/api/admin/kb/notes/${selected}`).then(setNote); else setNote(null); }, [selected]);
 
+  const shown = useMemo(() => (g ? visibleNodes(g, hidden) : new Set<number>()), [g, hidden]);
   const laid = useMemo(() => {
     if (!g) return null;
-    const nodes: SimNode[] = g.nodes.filter((n) => !hidden.has(n.type)).map((n) => ({ ...n }));
+    const nodes: SimNode[] = g.nodes.filter((n) => shown.has(n.id)).map((n) => ({ ...n }));
     const ids = new Set(nodes.map((n) => n.id));
     const links: SimLink[] = g.edges.filter((e) => ids.has(e.source) && ids.has(e.target))
       .map((e) => ({ source: e.source, target: e.target, rel: e.rel }));
@@ -72,10 +58,10 @@ export function Knowledge() {
     const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad * 2.5, minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
     const box = { x: minX, y: minY, w: Math.max(200, maxX - minX), h: Math.max(160, maxY - minY) };
     return { nodes, links, box };
-  }, [g, hidden]);
+  }, [g, shown]);
 
   const q = query.trim().toLowerCase();
-  const visible = (n: GNode) => !hidden.has(n.type) && (!staleOnly || n.stale > 0);
+  const visible = (n: GNode) => shown.has(n.id) && (!staleOnly || n.stale > 0);
   const matches = (n: GNode) => !q || n.title.toLowerCase().includes(q) || n.slug.toLowerCase().includes(q);
   const neighbourIds = useMemo(() => {
     const s = new Set<number>();
@@ -85,7 +71,7 @@ export function Knowledge() {
   }, [selected, g]);
   const types = useMemo(() => {
     const c: Record<string, number> = {};
-    g?.nodes.forEach((n) => { c[n.type] = (c[n.type] ?? 0) + 1; });
+    g?.nodes.forEach((n) => { const k = groupOf(n); c[k] = (c[k] ?? 0) + 1; });
     return Object.entries(c).sort((a, b) => b[1] - a[1]);
   }, [g]);
 
@@ -155,12 +141,14 @@ export function Knowledge() {
               <label className="check"><input type="checkbox" checked={staleOnly} onChange={(e) => setStaleOnly(e.target.checked)} /> Stale only</label>
               <span className="grow" />
               <button className="btn btn-text btn-sm" onClick={() => setView({ x: 0, y: 0, k: 1 })}>Reset view</button>
+              <a className="btn btn-secondary btn-sm" href={selected != null ? `/admin/knowledge/graph?node=${selected}` : "/admin/knowledge/graph"}
+                 target="_blank" rel="noopener">Open full view <External size={12} /></a>
             </div>
             <div className="kb-legend">
               {types.map(([t, n]) => (
                 <button key={t} className={"kb-type" + (hidden.has(t) ? " off" : "")} aria-pressed={!hidden.has(t)}
                         onClick={() => setHidden((h) => { const x = new Set(h); if (x.has(t)) x.delete(t); else x.add(t); return x; })}>
-                  <span className="kb-dot" style={{ background: TYPE_COLORS[t] ?? "#8d8d8d" }} aria-hidden="true" />{TYPE_LABEL[t] ?? t} · {n}
+                  <span className="kb-dot" style={{ background: GROUP_COLORS[t] ?? "#8d8d8d" }} aria-hidden="true" />{GROUP_LABEL[t] ?? t} · {n}
                 </button>
               ))}
             </div>
@@ -182,8 +170,8 @@ export function Knowledge() {
                   return (
                     <g key={n.id} transform={`translate(${n.x} ${n.y})`} style={{ cursor: "pointer", opacity: dim ? 0.25 : 1 }}
                        onClick={(e) => { e.stopPropagation(); setSelected(n.id === selected ? null : n.id); }}>
-                      <circle r={radius(n)} fill={TYPE_COLORS[n.type] ?? "#8d8d8d"} stroke={n.id === selected ? "#212121" : n.stale ? "#b71c1c" : "#ffffff"} strokeWidth={n.id === selected || n.stale ? 2 : 1} />
-                      <title>{`${n.title} (${TYPE_LABEL[n.type] ?? n.type}) · ${n.facts} facts`}</title>
+                      <circle r={radius(n)} fill={colorOf(n)} stroke={n.id === selected ? "#212121" : n.stale ? "#b71c1c" : "#ffffff"} strokeWidth={n.id === selected || n.stale ? 2 : 1} />
+                      <title>{`${n.title} (${labelOf(n)}) · ${n.facts} facts`}</title>
                       {showLabel && <text x={radius(n) + 4} y={4} fontSize={11} fill="#212121" style={{ pointerEvents: "none" }}>{n.title.length > 34 ? n.title.slice(0, 33) + "…" : n.title}</text>}
                     </g>
                   );
@@ -201,7 +189,7 @@ export function Knowledge() {
                 {q && (
                   <ul className="kb-results">
                     {g.nodes.filter(matches).slice(0, 20).map((n) => (
-                      <li key={n.id}><button className="link-btn" onClick={() => setSelected(n.id)}>{n.title}</button> <span className="muted small">{TYPE_LABEL[n.type] ?? n.type}</span></li>
+                      <li key={n.id}><button className="link-btn" onClick={() => setSelected(n.id)}>{n.title}</button> <span className="muted small">{labelOf(n)}</span></li>
                     ))}
                   </ul>
                 )}
@@ -234,7 +222,7 @@ function NotePanel({ note, onOpen, onAct, busy }: { note: Note; onOpen: (id: num
   return (
     <div className="stack-12">
       <div>
-        <div className="row-8"><span className="kb-dot" style={{ background: TYPE_COLORS[note.type] ?? "#8d8d8d" }} aria-hidden="true" /><span className="muted small">{TYPE_LABEL[note.type] ?? note.type} · updated {ago(note.updatedAt)}</span></div>
+        <div className="row-8"><span className="kb-dot" style={{ background: colorOf(note) }} aria-hidden="true" /><span className="muted small">{labelOf(note)} · updated {ago(note.updatedAt)}</span></div>
         <h2 className="h2 kb-title">{note.title}</h2>
       </div>
       <div className="field">
@@ -270,7 +258,7 @@ function NotePanel({ note, onOpen, onAct, busy }: { note: Note; onOpen: (id: num
       {note.links.length > 0 && (
         <section className="stack-8">
           <h3 className="side-h">Linked notes ({note.links.length})</h3>
-          <div className="chips">{note.links.map((l) => <button key={l.id} className="kb-link" onClick={() => onOpen(l.id)}><span className="kb-dot" style={{ background: TYPE_COLORS[l.type] ?? "#8d8d8d" }} aria-hidden="true" />{l.title}</button>)}</div>
+          <div className="chips">{note.links.map((l) => <button key={l.id} className="kb-link" onClick={() => onOpen(l.id)}><span className="kb-dot" style={{ background: colorOf(l) }} aria-hidden="true" />{l.title}</button>)}</div>
         </section>
       )}
       <div><button className="btn btn-text btn-sm" disabled={busy} onClick={() => { if (confirm(`Archive the note ${note.title}? Runs will no longer see it.`)) onAct("archive", async () => { await api.patch(`/api/admin/kb/notes/${note.id}`, { archived: true }); return "Note archived."; }); }}>Archive note</button></div>

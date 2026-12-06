@@ -6,6 +6,7 @@ import { SignIn } from "./pages/SignIn";
 import { Chat } from "./pages/Chat";
 import { Connections } from "./pages/Connections";
 import { Admin } from "./pages/Admin";
+import { KnowledgeGraph } from "./pages/KnowledgeGraph";
 
 export function App() {
   const path = usePath();
@@ -30,6 +31,8 @@ export function App() {
 
   if (me === undefined) return <div className="center-page"><span className="muted">Loading…</span></div>;
   if (me === null) return <SignIn />;
+
+  if (path.startsWith("/admin/knowledge/graph") && me.isAdmin) return <KnowledgeGraph />;
 
   let page;
   if (path.startsWith("/connections")) page = <Connections me={me} onChange={loadMe} />;
