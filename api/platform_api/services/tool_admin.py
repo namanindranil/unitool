@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from platform_api.config import Settings
 from platform_api.db import (
     SpendCap,
     Team,
@@ -44,10 +45,18 @@ def _person(u: User | None) -> dict[str, Any] | None:
 
 # ---------- settings ----------
 
-def managed_list(db: Session, user: User, tools: dict[str, Tool]) -> dict[str, Any]:
-    """The tools this person manages, with everything the settings page shows."""
-    mine = [t for t in tools.values() if can(user, Action.TOOL_MANAGE, t)]
-    return {"tools": [settings_out(db, t) for t in mine], "modelOptions": MODEL_OPTIONS}
+def managed_list(db: Session, s: Settings, user: User, tools: dict[str, Tool]) -> dict[str, Any]:
+    """The tools this person manages (published ones, and drafts never published), with what the page shows.
+    The tool builder itself is listed for super admins, so its key and caps can be set."""
+    from platform_api.services.tool_registry import draft_tool
+    mine = [t for t in tools.values() if can(user, Action.TOOL_MANAGE, t) and (t.kind == "tool" or user.is_super_admin)]
+    for row in db.scalars(select(ToolRow).where(ToolRow.status == "draft").order_by(ToolRow.name)):
+        if can(user, Action.TOOL_MANAGE, row):
+            d = draft_tool(db, s, row.id)
+            if d is not None:
+                mine.append(d)
+    return {"tools": [settings_out(db, t) for t in mine], "modelOptions": MODEL_OPTIONS,
+            "canCreate": can(user, Action.TOOL_CREATE)}
 
 
 def settings_out(db: Session, tool: Tool) -> dict[str, Any]:
@@ -64,7 +73,8 @@ def settings_out(db: Session, tool: Tool) -> dict[str, Any]:
                          .order_by(ToolSettingChange.id.desc()).limit(20)).all()
     members = [u for u in users.values() if u.team_id == tool.owner_team_id and not u.disabled]
     return {
-        **tool.public(), "ownerTeamId": tool.owner_team_id, "defaultModel": row.default_model,
+        **tool.public(), "ownerTeamId": tool.owner_team_id, "status": row.status,
+        "hasDraft": row.draft_version_id is not None, "defaultModel": row.default_model,
         "allowedModels": list(row.allowed_models or []), "perUserCap": row.per_user_monthly_cap,
         "toolCap": row.tool_monthly_cap, "key": claude_access.key_status(row),
         "toolSpent": round(spend.spent(db, tool.id), 2),

@@ -127,6 +127,50 @@ def import_if_empty(db: Session, s: Settings) -> int:
     return imported
 
 
+def prepare(db: Session, s: Settings) -> None:
+    """At start-up: import the tools once, record the platform's own connectors once, and keep the tool builder on
+    the skill shipped with this release."""
+    from platform_api.services.connector_admin import seed_catalog
+    import_if_empty(db, s)
+    seed_catalog(db)
+    ensure_builder(db)
+
+
+BUILDER_ID = "builder"
+BUILDER_SKILL = Path(__file__).resolve().parents[1] / "builder_skill" / "SKILL.md"
+
+
+def ensure_builder(db: Session) -> int | None:
+    """The tool builder is a platform tool owned by Tech, on an org key that Tech's admins set. Its instructions ship
+    with Unitool; a release that changes them publishes a new version. Returns the new version number, if any."""
+    text = BUILDER_SKILL.read_text(encoding="utf-8")
+    manifest = {"skills": [{"name": "tool-builder", "path": ""}], "repos": [], "mcp_servers": [], "mcp_tools": [],
+                "atlassian_read": False, "attachments": False, "proposals": [], "knowledge": "none",
+                "effort": "medium", "starter_prompts": [], "recommended_model": "claude-sonnet-5-5"}
+    row = db.get(ToolRow, BUILDER_ID)
+    if row is None:
+        row = ToolRow(id=BUILDER_ID, name="Tool builder", mark="TB", kind="builder", status="published",
+                      description="Drafts a tool's instructions and settings with a team admin.",
+                      owner_team_id=team_named(db, "Tech").id, claude_mode="org_key",
+                      default_model="claude-sonnet-5-5", allowed_models=[], per_user_monthly_cap=DEFAULT_PER_USER_CAP,
+                      tool_monthly_cap=DEFAULT_TOOL_CAP)
+        db.add(row)
+        db.flush()
+    current = db.get(ToolVersion, row.current_version_id) if row.current_version_id else None
+    if current is not None and current.files == {"SKILL.md": text} and current.manifest == manifest:
+        return None
+    number = (db.scalar(select(func.max(ToolVersion.number)).where(ToolVersion.tool_id == BUILDER_ID)) or 0) + 1
+    version = ToolVersion(tool_id=BUILDER_ID, number=number, manifest=manifest, files={"SKILL.md": text},
+                          published_at=now())
+    db.add(version)
+    db.flush()
+    row.current_version_id, row.updated_at = version.id, now()
+    audit(db, "tool_version_published", skill_id=BUILDER_ID, target=row.name, outcome="ok", version=number,
+          source="release")
+    db.commit()
+    return number
+
+
 def publish_from_files(db: Session, s: Settings, tool_id: str) -> int | None:
     """Publish tools/<id>.yaml and its files as the tool's next version. Returns the new version number, or None when
     nothing changed. A tool not in the database yet is imported as version 1."""

@@ -36,7 +36,7 @@ def main() -> None:
     with SessionLocal() as db:
         kb.ensure_index(db)
     with SessionLocal() as db:
-        tool_import.import_if_empty(db, s)
+        tool_import.prepare(db, s)
     pool = WorkerPool(s, ToolRegistry(s), load_repos(s), Vault.from_settings(s), slots=s.worker_slots)
     stop = threading.Event()
 

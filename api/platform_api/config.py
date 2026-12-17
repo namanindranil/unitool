@@ -57,6 +57,8 @@ class Settings:
     run_isolation: str = "none"     # none | config | container (see runner.isolation)
     connectors_source: str = "host" # host: ~/.claude.json (pilot); builtin: programs baked into the images
     runner_image: str = "unitool-runner:dev"
+    inspect_node_image: str = "node:22.24.0-bookworm-slim"       # connector inspection: npm packages
+    inspect_uv_image: str = "ghcr.io/astral-sh/uv:python3.12-bookworm-slim"   # and PyPI packages
     launcher: str = "docker"        # docker: this process runs docker itself (local); unix:///path: launcher service
     launcher_token: str = ""        # shared secret for the launcher service
     runner_network: str = "unitool-runs"
@@ -186,6 +188,8 @@ def get_settings() -> Settings:
         connectors_source=os.environ.get("CONNECTORS_SOURCE", "builtin" if os.environ.get("ENV", "local") in
                                          ("staging", "production") else "host").strip().lower(),
         runner_image=os.environ.get("RUNNER_IMAGE", "unitool-runner:dev"),
+        inspect_node_image=os.environ.get("INSPECT_NODE_IMAGE", "node:22.24.0-bookworm-slim"),
+        inspect_uv_image=os.environ.get("INSPECT_UV_IMAGE", "ghcr.io/astral-sh/uv:python3.12-bookworm-slim"),
         launcher=os.environ.get("LAUNCHER", "docker").strip(),
         launcher_token=os.environ.get("LAUNCHER_TOKEN", ""),
         runner_network=os.environ.get("RUNNER_NETWORK", "unitool-runs"),

@@ -40,6 +40,8 @@ ALWAYS_BLOCKED = ["WebFetch", "WebSearch", "NotebookEdit", "ScheduleWakeup", "Cr
                   "Agent", "Task"]   # subagents start a fresh context and re-pay the whole prompt; not worth it here
 PROPOSE = "mcp__platform__propose_jira_comment"
 KB_SEARCH, KB_GET, KB_PROPOSE = "mcp__platform__kb_search", "mcp__platform__kb_get", "mcp__platform__kb_propose"
+BUILDER_TOOLS = ["mcp__platform__draft_get", "mcp__platform__draft_write_file", "mcp__platform__draft_delete_file",
+                 "mcp__platform__draft_update"]
 
 
 class RunError(RuntimeError):
@@ -217,7 +219,8 @@ def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dic
 
 
 def mcp_config(skill: Skill, s: Settings, kapture_login: tuple[str, str] | None = None,
-               layout: RunLayout | None = None, jira_login: tuple[str, str, str] | None = None) -> dict:
+               layout: RunLayout | None = None, jira_login: tuple[str, str, str] | None = None,
+               extra_servers: dict[str, dict] | None = None) -> dict:
     """MCP servers for one run: the tool's connectors, the platform's own tools, and (isolated runs) Unitool's
     read-only Atlassian server with the user's Jira login. Credentials appear only here, in a file only this run
     can read, deleted when the run ends."""
@@ -226,6 +229,9 @@ def mcp_config(skill: Skill, s: Settings, kapture_login: tuple[str, str] | None 
     source = "builtin" if layout.container else s.connectors_source
     servers = {}
     for name in skill.mcp_servers:
+        if extra_servers and name in extra_servers:      # reviewed remote and package connectors (database)
+            servers[name] = extra_servers[name]
+            continue
         user_env: dict[str, str] = {}
         if name == "kapture":
             if not kapture_login:          # the user's own login only; host credentials are never used
@@ -266,12 +272,19 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp
         allowed += ([] if atl == PLATFORM_ATL else ["Bash(curl:*)"]) + [f"Bash({py} -I {pkg}/convert.py:*)"]
     if skill.proposals:
         allowed.append(PROPOSE)
-    allowed += [KB_SEARCH, KB_GET] + ([KB_PROPOSE] if skill.knowledge == "readwrite" else [])
+    if skill.knowledge != "none":
+        allowed += [KB_SEARCH, KB_GET] + ([KB_PROPOSE] if skill.knowledge == "readwrite" else [])
     disallowed = ALWAYS_BLOCKED + [ATL + t for t in ATL_NEVER]
     if not skill.attachments:
         disallowed.append("Bash")
     if skill.knowledge != "readwrite":
         disallowed.append(KB_PROPOSE)
+    if skill.knowledge == "none":
+        disallowed += [KB_SEARCH, KB_GET]
+    if getattr(skill, "kind", "tool") == "builder":
+        allowed += BUILDER_TOOLS
+    else:
+        disallowed += BUILDER_TOOLS
     cmd = [s.claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose", "--model", skill.model or s.model,
            "--effort", skill.effort,
            "--append-system-prompt-file", str(system_file), "--permission-mode", "dontAsk",
@@ -297,14 +310,15 @@ class Isolation:
     container: bool = False         # run inside its own container
 
 
-def isolation(s: Settings, workdir: Path, resume: str | None, skill: Skill | None = None) -> Isolation:
+def isolation(s: Settings, workdir: Path, resume: str | None, skill: Skill | None = None,
+              remote: tuple[str, ...] = ()) -> Isolation:
     """With RUN_ISOLATION=config every chat gets its own Claude config folder, so a run can never read the
     operator's Claude login, settings, history or MCP servers. Sessions started before isolation was switched on
     live in the host's config and cannot be resumed; those chats continue in a new session."""
     if s.run_isolation == "none":
         return Isolation(None, resume)
     from platform_api.connectors import packaged
-    container = s.run_isolation == "container" and (skill is None or packaged(skill.mcp_servers))
+    container = s.run_isolation == "container" and (skill is None or packaged(skill.mcp_servers, remote))
     config_dir = workdir / ".claude"
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if resume and not any(config_dir.glob(f"projects/*/{resume}.jsonl")):
@@ -392,8 +406,8 @@ def launcher_for(s: Settings) -> Any:
 def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path, prompt: str, user_name: str,
              user_email: str, resume: str | None, emit, known: str = "", run_token: str = "",
              credential: dict[str, str], kapture_login: tuple[str, str] | None = None,
-             jira_login: tuple[str, str, str] | None = None, run_id: str = "", budget_usd: float | None = None
-             ) -> tuple[TurnResult, dict[str, str], list[dict]]:
+             jira_login: tuple[str, str, str] | None = None, run_id: str = "", budget_usd: float | None = None,
+             extra_servers: dict[str, dict] | None = None) -> tuple[TurnResult, dict[str, str], list[dict]]:
     """emit(kind, payload) is called for every event worth showing. Returns (result, code shas, changed files)."""
     shas, warnings = {}, []
     for name in skill.repos:
@@ -405,7 +419,8 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     if "kapture" in skill.mcp_servers and not kapture_login:
         emit("notice", {"text": "Kapture is not connected for you, so this run cannot read Kapture tickets. "
                                 "Connect it on the Connections page."})
-    iso = isolation(s, workdir, resume, skill)
+    remote = tuple(n for n, c in (extra_servers or {}).items() if c.get("type") == "http")
+    iso = isolation(s, workdir, resume, skill, remote)
     if iso.notice:
         emit("notice", {"text": iso.notice})
     isolated = iso.config_dir is not None
@@ -422,7 +437,7 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     run_cfg.mkdir(mode=0o700, parents=True)
     system_file, mcp_file = run_cfg / "system.md", run_cfg / "mcp.json"
     system_file.write_text(build_system_prompt(skill, user_name, user_email, layout))
-    mcp_file.write_text(json.dumps(mcp_config(skill, s, kapture_login, layout, jira_login)))
+    mcp_file.write_text(json.dumps(mcp_config(skill, s, kapture_login, layout, jira_login, extra_servers)))
     os.chmod(mcp_file, 0o600)
     cfg_seen = "/run-config" if layout.container else str(run_cfg)
     argv = command(skill, s, prompt, f"{cfg_seen}/system.md", f"{cfg_seen}/mcp.json", list(layout.repos.values()),
@@ -458,7 +473,7 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
                     ev = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                _handle(ev, res, pending, layout.repos, emit)
+                _handle(ev, res, pending, layout.repos, emit, "jira_comment" in skill.proposals)
             code = proc.wait()
             stderr = proc.stderr_text()[-800:]
         finally:
@@ -476,7 +491,8 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     return res, shas, files
 
 
-def _handle(ev: dict, res: TurnResult, pending: dict[str, str], repo_paths: dict[str, str], emit) -> None:
+def _handle(ev: dict, res: TurnResult, pending: dict[str, str], repo_paths: dict[str, str], emit,
+            may_propose: bool = True) -> None:
     t = ev.get("type")
     if t == "system" and ev.get("subtype") == "init":
         res.session_id = ev.get("session_id") or res.session_id
@@ -491,7 +507,7 @@ def _handle(ev: dict, res: TurnResult, pending: dict[str, str], repo_paths: dict
                 res.tool_calls += 1
                 name, ti = c.get("name", ""), c.get("input") or {}
                 pending[c.get("id", "")] = name
-                if name == PROPOSE:
+                if name == PROPOSE and may_propose:     # never a draft the tool is not allowed to make
                     emit("proposal", {"target": str(ti.get("issue_key", "")).strip(), "body": str(ti.get("body", ""))})
                 d = steps.describe(name, ti, repo_paths)
                 r = steps.refs(name, ti)

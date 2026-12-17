@@ -123,6 +123,8 @@ class ToolRow(Base):
     per_user_monthly_cap: Mapped[float] = mapped_column(Float, default=5.0)
     tool_monthly_cap: Mapped[float] = mapped_column(Float, default=40.0)
     current_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    draft_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # the version being edited
+    kind: Mapped[str] = mapped_column(String(12), default="tool")          # tool | builder (the tool builder)
     created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -142,6 +144,43 @@ class ToolVersion(Base):
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     __table_args__ = (UniqueConstraint("tool_id", "number", name="uq_tool_versions_number"),)
+
+
+class Connector(Base):
+    """An MCP server tools may use. Builtin and host connectors are the platform's own; remote and package ones are
+    requested by a team admin and reviewed by a super admin. Approved connectors are never edited: a new version is a
+    new request with a new id, so a published tool version keeps the connector it was tested with."""
+    __tablename__ = "connectors"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)          # the MCP server name, e.g. "linear"
+    name: Mapped[str] = mapped_column(String(80))
+    purpose: Mapped[str] = mapped_column(Text, default="")
+    kind: Mapped[str] = mapped_column(String(12))                          # builtin | host | remote | npm | pypi
+    url: Mapped[str] = mapped_column(String(500), default="")              # remote
+    package: Mapped[str] = mapped_column(String(200), default="")          # npm or pypi
+    version: Mapped[str] = mapped_column(String(60), default="")
+    integrity: Mapped[str] = mapped_column(String(200), default="")        # registry hash recorded at request
+    credential_kind: Mapped[str] = mapped_column(String(8), default="none")   # none | header | env
+    credential_name: Mapped[str] = mapped_column(String(80), default="")   # header or environment variable name
+    credential_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    credential_last4: Mapped[str] = mapped_column(String(8), default="")
+    status: Mapped[str] = mapped_column(String(12), default="requested")   # requested | approved | rejected | retired
+    discovered_tools: Mapped[list] = mapped_column(JSON, default=list)     # [{name, description, readOnly, destructive}]
+    allowed_tools: Mapped[list] = mapped_column(JSON, default=list)        # tool names approved for use
+    inspected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    inspect_error: Mapped[str] = mapped_column(String(500), default="")
+    requested_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    requested_for_team_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reviewed_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    review_note: Mapped[str] = mapped_column(String(500), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class ConnectorTeam(Base):
+    """A connector approved for one team's tools."""
+    __tablename__ = "connector_teams"
+    connector_id: Mapped[str] = mapped_column(ForeignKey("connectors.id", ondelete="CASCADE"), primary_key=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), primary_key=True)
 
 
 class ToolShare(Base):
@@ -258,6 +297,8 @@ class Conversation(Base):
     session_totals: Mapped[dict] = mapped_column(JSON, default=dict)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     model: Mapped[str] = mapped_column(String(60), default="")       # empty: the tool's default model
+    mode: Mapped[str] = mapped_column(String(8), default="chat")      # chat | test (a draft) | build (the builder)
+    target_tool_id: Mapped[str | None] = mapped_column(String(40), nullable=True)   # the draft tested or built
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 

@@ -55,9 +55,10 @@ def host_entries() -> dict[str, Any]:
     return servers if isinstance(servers, dict) else {}
 
 
-def packaged(names: tuple[str, ...] | list[str]) -> bool:
-    """True when every named connector ships in the images (so the tool can run in a container)."""
-    return all(n in CATALOG and CATALOG[n].packaged for n in names)
+def packaged(names: tuple[str, ...] | list[str], remote: tuple[str, ...] | set[str] = ()) -> bool:
+    """True when every named connector can run in a container: it ships in the images, or it is a remote server
+    reached over HTTPS."""
+    return all(n in remote or (n in CATALOG and CATALOG[n].packaged) for n in names)
 
 
 def server_config(name: str, source: str, user_env: dict[str, str] | None = None) -> dict[str, Any]:

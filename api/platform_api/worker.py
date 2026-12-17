@@ -42,9 +42,9 @@ from platform_api.observability import request_id_var
 from platform_api.repos import Repo
 from platform_api.runner import RunError, run_turn
 from platform_api.security import Vault
-from platform_api.services import claude_access, spend
+from platform_api.services import claude_access, connector_admin, spend
 from platform_api.services import runs as run_queue
-from platform_api.services.tool_registry import ToolRegistry
+from platform_api.services.tool_registry import ToolRegistry, draft_tool
 from platform_api.tools import Tool
 
 log = logging.getLogger("platform.worker")
@@ -75,6 +75,21 @@ def turn_usage(prev: dict[str, Any], res: Any) -> tuple[dict[str, Any], dict[str
     delta = {k: max(0, now_[k] - (prev.get(k, 0) if same else 0)) for k in keys}
     delta["cost"] = round(delta["cost"], 6)
     return delta, now_
+
+
+def with_approved_connectors(tool: Tool, allowed: dict[str, set[str]]) -> Tool:
+    """Leave out connectors that are no longer approved, and tools a reviewer has since unticked. Connectors the
+    database does not know (none, once the catalog is seeded) are left as they are."""
+    from dataclasses import replace
+    servers = tuple(n for n in tool.mcp_servers if n not in allowed or allowed[n])
+
+    def ok(name: str) -> bool:
+        for server, names in allowed.items():
+            prefix = f"mcp__{server}__"
+            if name.startswith(prefix):
+                return server in servers and name[len(prefix):] in names
+        return True
+    return replace(tool, mcp_servers=servers, mcp_tools=tuple(t for t in tool.mcp_tools if ok(t)))
 
 
 def with_chat_model(tool: Tool, chat_model: str) -> Tool:
@@ -117,12 +132,17 @@ class RunExecutor:
             return
         conv = db.get(Conversation, run.conversation_id)
         user = db.get(User, run.user_id)
-        base_tool = self.registry.get(db).get(run.skill_id)
+        if conv is not None and conv.mode == "test":       # a private test of the tool's draft
+            base_tool = draft_tool(db, self.s, run.skill_id)
+        else:
+            base_tool = self.registry.get(db).get(run.skill_id)
         prompt_msg = db.query(Message).filter_by(run_id=run.id, role="user").one_or_none()
         if conv is None or user is None or base_tool is None or prompt_msg is None:
             self._finish(db, run, "failed", "this turn's chat, user, tool or message no longer exists")
             return
         tool = with_chat_model(base_tool, conv.model)
+        extra_servers, allowed = connector_admin.run_servers(db, self.vault, tool.mcp_servers)
+        tool = with_approved_connectors(tool, allowed)
         run.tool_version_id, run.claude_mode = tool.version_id, tool.claude_mode
         emit = self._emitter(db, run, conv, user, tool)
         emit("status", {"status": "running"})
@@ -145,7 +165,7 @@ class RunExecutor:
                                         resume=conv.claude_session_id, emit=emit, known=known,
                                         run_token=claimed.token, credential=credential, budget_usd=budget_usd,
                                         kapture_login=kapture_login,
-                                        jira_login=jira_login, run_id=run.id)
+                                        jira_login=jira_login, run_id=run.id, extra_servers=extra_servers)
             delta, totals = turn_usage(conv.session_totals or {}, res)
             run.duration_ms = res.duration_ms
             run.cost_usd, run.input_tokens, run.output_tokens = delta["cost"], delta["input"], delta["output"]

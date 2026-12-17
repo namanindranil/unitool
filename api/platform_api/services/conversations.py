@@ -10,6 +10,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from platform_api.config import Settings
 from platform_api.db import Conversation, Message, Proposal, Run, RunEvent, User, audit, now
 from platform_api.policy import Action, require
 from platform_api.presenters import iso, proposal_out
@@ -33,7 +34,8 @@ def get_own(db: Session, user: User, cid: str, action: Action = Action.CONVERSAT
 def list_for(db: Session, user: User) -> list[dict[str, Any]]:
     rows = db.scalars(select(Conversation).where(Conversation.user_id == user.id, Conversation.archived.is_(False))
                       .order_by(Conversation.updated_at.desc()).limit(100))
-    return [{"id": c.id, "skillId": c.skill_id, "title": c.title, "updatedAt": iso(c.updated_at)} for c in rows]
+    return [{"id": c.id, "skillId": c.skill_id, "title": c.title, "updatedAt": iso(c.updated_at), "mode": c.mode}
+            for c in rows]
 
 
 BUSY = "A reply is still being written in this chat"
@@ -61,7 +63,7 @@ def start_turn(db: Session, queue: RunQueue, user: User, conv: Conversation, tex
 
 def create(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, tool_id: str, text: str,
            model: str = "") -> tuple[Conversation, Run]:
-    if tool_id not in tools:
+    if tool_id not in tools or tools[tool_id].kind != "tool":
         raise HTTPException(404, "Unknown tool")
     require(user, Action.TOOL_USE, tool_id, tool_ids=tools)
     if not tools[tool_id].available:
@@ -74,8 +76,70 @@ def create(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, too
     return conv, start_turn(db, queue, user, conv, text)
 
 
-def send(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, cid: str, text: str) -> Run:
+def create_test(db: Session, queue: RunQueue, s: Settings, user: User, tool_id: str, text: str
+                ) -> tuple[Conversation, Run]:
+    """A private test chat on a tool's draft. Only the person who starts it sees it; its runs count against the
+    tool's caps like any other."""
+    draft = _draft_for(db, s, user, tool_id)
+    ready(db, draft, user)
+    conv = Conversation(user_id=user.id, skill_id=tool_id, title=title_from(text), mode="test", target_tool_id=tool_id)
+    db.add(conv)
+    db.flush()
+    return conv, start_turn(db, queue, user, conv, text)
+
+
+def create_build(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, tool_id: str, text: str
+                 ) -> tuple[Conversation, Run]:
+    """A chat with the tool builder about one tool's draft (started if the tool has none)."""
+    from platform_api.db import ToolRow
+    from platform_api.services import tool_builder
+    builder = next((t for t in tools.values() if t.kind == "builder"), None)
+    if builder is None:
+        raise HTTPException(503, "The tool builder is not set up on this server")
+    row = db.get(ToolRow, tool_id)
+    if row is None or row.kind != "tool":
+        raise HTTPException(404, "Unknown tool")
+    require(user, Action.TOOL_MANAGE, row)
+    if row.draft_version_id is None:
+        tool_builder.start_edit(db, user, tool_id)
+    ready(db, builder, user)
+    conv = Conversation(user_id=user.id, skill_id=builder.id, title=title_from(text), mode="build",
+                        target_tool_id=tool_id)
+    db.add(conv)
+    db.flush()
+    return conv, start_turn(db, queue, user, conv, text)
+
+
+def _draft_for(db: Session, s: Settings, user: User, tool_id: str) -> Tool:
+    from platform_api.db import ToolRow
+    from platform_api.services.tool_registry import draft_tool
+    row = db.get(ToolRow, tool_id)
+    if row is None:
+        raise HTTPException(404, "Unknown tool")
+    require(user, Action.TOOL_MANAGE, row)
+    draft = draft_tool(db, s, tool_id)
+    if draft is None:
+        raise HTTPException(409, "This tool has no draft to test. Its draft was published or discarded.")
+    return draft
+
+
+def send(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, cid: str, text: str,
+         s: Settings | None = None) -> Run:
     conv = get_own(db, user, cid, Action.CONVERSATION_WRITE)
+    if conv.mode == "test":
+        from platform_api.config import get_settings
+        ready(db, _draft_for(db, s or get_settings(), user, conv.skill_id), user)
+        return start_turn(db, queue, user, conv, text)
+    if conv.mode == "build":
+        from platform_api.db import ToolRow
+        row = db.get(ToolRow, conv.target_tool_id or "")
+        if row is None or conv.skill_id not in tools:
+            raise HTTPException(404, "Unknown tool")
+        require(user, Action.TOOL_MANAGE, row)
+        if row.draft_version_id is None:
+            raise HTTPException(409, "This tool's draft was published or discarded. Start a new builder chat.")
+        ready(db, tools[conv.skill_id], user)
+        return start_turn(db, queue, user, conv, text)
     if conv.skill_id not in tools:
         raise HTTPException(404, "Unknown tool")
     require(user, Action.TOOL_USE, conv.skill_id, tool_ids=tools)
@@ -124,7 +188,7 @@ def detail(db: Session, queue: RunQueue, conv: Conversation) -> dict[str, Any]:
     last_event = db.scalar(select(func.max(RunEvent.id)).where(RunEvent.conversation_id == cid)) or 0
     return {
         "id": conv.id, "skillId": conv.skill_id, "title": conv.title, "busy": run_queue.is_busy(db, cid),
-        "model": conv.model,
+        "model": conv.model, "mode": conv.mode, "targetToolId": conv.target_tool_id,
         "lastEventId": last_event,
         "messages": [{"id": m.id, "role": m.role, "content": m.content, "runId": m.run_id, "at": iso(m.created_at)}
                      for m in messages],

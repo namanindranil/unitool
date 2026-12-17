@@ -23,9 +23,11 @@ from platform_api.routers import (
     admin_users,
     auth,
     connections,
+    connectors_admin,
     conversations,
     health,
     internal,
+    internal_builder,
     me,
     proposals,
     teams,
@@ -55,7 +57,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     init_db(S.database_url, migrate=S.migrate_on_start, pool_size=S.db_pool_size, max_overflow=S.db_max_overflow)
     app.state.registry = ToolRegistry(S)
     with SessionLocal() as db:
-        tool_import.import_if_empty(db, S)                 # first start: tools/*.yaml become version 1
+        tool_import.prepare(db, S)                 # first start: tools/*.yaml become version 1
         tool_count = len(app.state.registry.get(db))
     app.state.repos = load_repos(S)
     app.state.vault = Vault.from_settings(S)
@@ -102,6 +104,7 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 for module in (health, auth, me, conversations, proposals, connections, admin_users, teams, admin_reports,
-               admin_tools, tools_router, admin_knowledge, internal):
+               admin_tools, tools_router, connectors_admin, admin_knowledge, internal,
+               internal_builder):
     app.include_router(module.router)
 web.mount(app, S)          # last: its catch-all route serves the web app for every other path

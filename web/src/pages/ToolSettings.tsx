@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ago, api, ClaudeMode, Me, modelLabel, money } from "../api";
+import { Link } from "../router";
+import { NewToolForm } from "./Builder";
 
 type Person = { id: number; name: string; email: string };
 type ModelOpt = { id: string; label: string; input: number; output: number; note: string };
@@ -18,6 +20,7 @@ type ManagedTool = {
   overrides: (Person & { monthlyCap: number; reason: string; updatedAt: string })[];
   teamMembers: Person[];
   history: { id: number; at: string; field: string; from: string; to: string; user: Person | null }[];
+  status: string; hasDraft: boolean; kind: string;
 };
 type CapReq = { id: number; amount: number; reason: string; createdAt: string; current: number; user: Person };
 type Target = Person & { team: { id: number; name: string } };
@@ -31,8 +34,9 @@ const FIELD_LABEL: Record<string, string> = {
 
 /** The tools this person manages: those their team owns, or every tool for super admins. */
 export function ManagedTools({ me }: { me: Me }) {
-  const [data, setData] = useState<{ tools: ManagedTool[]; modelOptions: ModelOpt[] } | null>(null);
+  const [data, setData] = useState<{ tools: ManagedTool[]; modelOptions: ModelOpt[]; canCreate: boolean } | null>(null);
   const [error, setError] = useState("");
+  const [creating, setCreating] = useState(false);
   const load = useCallback(async () => {
     try { setData(await api.get("/api/tools/managed")); } catch (e) { setError((e as Error).message); }
   }, []);
@@ -46,6 +50,8 @@ export function ManagedTools({ me }: { me: Me }) {
         <p className="lead">{me.isAdmin ? "Every tool's model, Claude access, monthly caps and who can use it."
           : `Tools owned by ${me.team?.name ?? "your team"}: their model, Claude access, monthly caps and who can use them.`}</p>
       </div>
+      {data.canCreate && (creating ? <NewToolForm onCancel={() => setCreating(false)} />
+        : <div><button className="btn btn-primary" onClick={() => setCreating(true)}>New tool</button></div>)}
       {data.tools.length === 0 && <div className="card pad muted">Your team does not own any tools yet.</div>}
       {data.tools.map((t) => <ToolCard key={t.id} tool={t} me={me} models={data.modelOptions} reload={load} />)}
     </div>
@@ -82,8 +88,10 @@ function ToolCard({ tool, me, models, reload }: { tool: ManagedTool; me: Me; mod
         <span className="skill-mark on" aria-hidden="true">{tool.mark}</span>
         <h2 className="h2 grow" id={`tool-${tool.id}`}>{tool.name}</h2>
         <span className="chip chip-grey">Owned by {tool.ownerTeam}</span>
-        <span className="chip chip-grey">Version {tool.version}</span>
+        {tool.status === "draft" ? <span className="chip chip-gold">Draft, never published</span> : <span className="chip chip-grey">Version {tool.version}</span>}
+        {tool.status !== "draft" && tool.hasDraft && <span className="chip chip-purple">Draft in progress</span>}
         {tool.everyone && <span className="chip chip-success">Everyone</span>}
+        {tool.kind === "tool" && <Link to={`/admin/tools/${tool.id}/build`} className="btn btn-secondary btn-sm">{tool.hasDraft ? "Continue building" : "Edit and versions"}</Link>}
       </div>
       <p className="muted small">{tool.description}</p>
       {msg && <div className={`note note-${msg.kind}`} role="status">{msg.text}</div>}

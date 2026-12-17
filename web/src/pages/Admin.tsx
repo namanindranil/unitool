@@ -3,6 +3,8 @@ import { ago, api, duration, Me, money, Role, ROLE_LABEL, Skill, TeamRef, tokens
 import { Link, navigate } from "../router";
 import { Knowledge } from "./Knowledge";
 import { ManagedTools, SharedWithUs } from "./ToolSettings";
+import { Builder } from "./Builder";
+import { ConnectorsAdmin } from "./ConnectorsAdmin";
 
 type AUser = { id: number; email: string; name: string; role: Role; isAdmin: boolean; locked: boolean; disabled: boolean; team: TeamRef | null; skills: string[]; extraSkills: string[]; lastSeenAt: string | null };
 type ATeam = { id: number; name: string; description: string; system: boolean; tools: string[]; memberCount: number };
@@ -21,10 +23,13 @@ type Usage = {
 type AuditRow = { id: number; at: string; action: string; skillId: string; target: string; outcome: string; detail: Record<string, unknown>; user: { id: number; name: string } | null };
 
 export function Admin({ path, skills, me }: { path: string; skills: Skill[]; me: Me }) {
+  const building = path.match(/^\/admin\/tools\/([a-z0-9-]+)\/build/)?.[1];
+  if (building) return <main className="page page-wide"><Builder toolId={building} me={me} /></main>;
   if (!me.isAdmin) return <TeamAdminArea path={path} me={me} skills={skills} />;
   const tab = path.startsWith("/admin/usage") ? "usage" : path.startsWith("/admin/audit") ? "audit"
     : path.startsWith("/admin/knowledge") ? "knowledge" : path.startsWith("/admin/tools") ? "tools"
-      : path.startsWith("/admin/shares") ? "shares" : path.startsWith("/admin/teams") ? "teams" : "users";
+      : path.startsWith("/admin/shares") ? "shares" : path.startsWith("/admin/connectors") ? "connectors"
+        : path.startsWith("/admin/teams") ? "teams" : "users";
   const teamId = Number(path.match(/^\/admin\/teams\/(\d+)/)?.[1] ?? 0);
   return (
     <main className="page page-wide">
@@ -33,6 +38,7 @@ export function Admin({ path, skills, me }: { path: string; skills: Skill[]; me:
         <Link to="/admin/teams" className={"subnav-link" + (tab === "teams" ? " active" : "")}>Teams</Link>
         <Link to="/admin/tools" className={"subnav-link" + (tab === "tools" ? " active" : "")}>Tools</Link>
         <Link to="/admin/shares" className={"subnav-link" + (tab === "shares" ? " active" : "")}>Shares</Link>
+        <Link to="/admin/connectors" className={"subnav-link" + (tab === "connectors" ? " active" : "")}>Connectors</Link>
         <Link to="/admin/usage" className={"subnav-link" + (tab === "usage" ? " active" : "")}>Usage and cost</Link>
         <Link to="/admin/knowledge" className={"subnav-link" + (tab === "knowledge" ? " active" : "")}>Knowledge</Link>
         <Link to="/admin/audit" className={"subnav-link" + (tab === "audit" ? " active" : "")}>Audit log</Link>
@@ -50,13 +56,14 @@ export function Admin({ path, skills, me }: { path: string; skills: Skill[]; me:
       {tab === "knowledge" && <Knowledge />}
       {tab === "tools" && <ManagedTools me={me} />}
       {tab === "shares" && <SharedWithUs me={me} />}
+      {tab === "connectors" && <ConnectorsAdmin me={me} />}
     </main>
   );
 }
 
 function TeamAdminArea({ path, me, skills }: { path: string; me: Me; skills: Skill[] }) {
   const tab = path.startsWith("/admin/team-usage") ? "usage" : path.startsWith("/admin/tools") ? "tools"
-    : path.startsWith("/admin/shares") ? "shares" : "team";
+    : path.startsWith("/admin/shares") ? "shares" : path.startsWith("/admin/connectors") ? "connectors" : "team";
   if (!me.team) return null;
   return (
     <main className="page page-wide">
@@ -65,12 +72,14 @@ function TeamAdminArea({ path, me, skills }: { path: string; me: Me; skills: Ski
         <Link to="/admin/team-usage" className={"subnav-link" + (tab === "usage" ? " active" : "")}>Team usage</Link>
         <Link to="/admin/tools" className={"subnav-link" + (tab === "tools" ? " active" : "")}>Our tools</Link>
         <Link to="/admin/shares" className={"subnav-link" + (tab === "shares" ? " active" : "")}>Shared with us</Link>
+        <Link to="/admin/connectors" className={"subnav-link" + (tab === "connectors" ? " active" : "")}>Connectors</Link>
       </nav>
       {tab === "team" && <TeamDetail teamId={me.team.id} me={me} skills={skills} />}
       {tab === "usage" && <UsageView endpoint={`/api/admin/teams/${me.team.id}/usage`} title={`${me.team.name}: usage`}
                                      lead="Runs and cost for the people in your team." />}
       {tab === "tools" && <ManagedTools me={me} />}
       {tab === "shares" && <SharedWithUs me={me} />}
+      {tab === "connectors" && <ConnectorsAdmin me={me} />}
     </main>
   );
 }

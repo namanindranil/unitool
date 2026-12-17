@@ -36,7 +36,8 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   const bottom = useRef<HTMLDivElement | null>(null);
 
   const skillId = conv?.skillId ?? newSkill ?? mine[0]?.id ?? null;
-  const skill = skills.find((s) => s.id === skillId) ?? null;
+  const special = !!conv && conv.mode !== "chat";            // a private draft test, or a tool-builder chat
+  const skill = (special ? null : skills.find((s) => s.id === skillId)) ?? (special && conv ? stand_in(conv) : null);
   const chosenModel = (conv ? conv.model : newModel) || skill?.model || "";
   const blocked = skill?.claudeBlocked ?? null;
   const outOfBudget = !!skill?.budget && skill.budget.left < 0.05;
@@ -156,7 +157,8 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
             <div key={c.id} className={"recent" + (c.id === cid ? " active" : "")}>
               <Link to={`/c/${c.id}`} className="recent-link">
                 <span className="recent-title">{c.title}</span>
-                <span className="recent-meta">{skills.find((s) => s.id === c.skillId)?.name ?? c.skillId} · {ago(c.updatedAt)}</span>
+                <span className="recent-meta">{c.mode === "test" ? `Test of ${c.skillId}` : c.mode === "build" ? "Tool builder"
+                  : skills.find((s) => s.id === c.skillId)?.name ?? c.skillId} · {ago(c.updatedAt)}</span>
               </Link>
               <button className="icon-btn" aria-label={`Archive ${c.title}`} onClick={async () => {
                 await api.del(`/api/conversations/${c.id}`); await reloadConvs(); if (c.id === cid) navigate("/");
@@ -177,6 +179,13 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
 
         <div className="chat-scroll">
           <div className="chat-col">
+            {conv && special && (
+              <div className="note note-info" role="status">
+                <span>{conv.mode === "test" ? `A private test of the draft of ${conv.targetToolId}. Only you see this chat; it uses the draft's latest saved version.`
+                  : `A tool-builder chat about ${conv.targetToolId}. It edits that tool's draft.`}</span>
+                <Link to={`/admin/tools/${conv.targetToolId}/build`} className="btn btn-secondary btn-sm">Open the builder</Link>
+              </div>
+            )}
             {!conv && skill && (
               <div className="empty">
                 <span className="skill-mark big on" aria-hidden="true">{skill.mark}</span>
@@ -226,7 +235,7 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
                       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } }} />
             <div className="composer-row">
               {skill && <span className="chip chip-purple">{skill.name}</span>}
-              {skill && skill.models.length > 1 ? (
+              {skill && skill.models.length > 1 && !special ? (
                 <>
                   <label className="sr-only" htmlFor="model-pick">Model for this chat</label>
                   <select id="model-pick" className="input input-sm model-pick" value={chosenModel} disabled={busy} onChange={(e) => pickModel(e.target.value)}>
@@ -303,6 +312,17 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
       </aside>
     </div>
   );
+}
+
+/** What the chat shows for a test or builder conversation, which has no published tool of its own. */
+function stand_in(conv: Conversation): Skill {
+  const test = conv.mode === "test";
+  return {
+    id: conv.skillId, name: test ? `Test: ${conv.targetToolId}` : "Tool builder", mark: test ? "T" : "TB",
+    description: "", skills: [], repos: [], connections: [], starterPrompts: [], available: true, granted: true,
+    requested: false, model: conv.model, effort: "", recommendedModel: "", everyone: false, ownerTeam: "",
+    claudeMode: "org_key", models: [], version: 0, claudeBlocked: null, budget: null,
+  };
 }
 
 function BudgetChip({ b }: { b: Budget }) {
