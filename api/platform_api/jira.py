@@ -105,10 +105,12 @@ def md_to_wiki(md: str) -> str:
             out.append("----")
         elif re.match(r"^(\s*)[-*+]\s+", line):
             m = re.match(r"^(\s*)[-*+]\s+(.*)$", line)
+            assert m is not None
             depth = len(m.group(1).replace("\t", "  ")) // 2 + 1
             out.append("*" * depth + " " + _inline(m.group(2)))
         elif re.match(r"^(\s*)\d+[.)]\s+", line):
             m = re.match(r"^(\s*)\d+[.)]\s+(.*)$", line)
+            assert m is not None
             depth = len(m.group(1).replace("\t", "  ")) // 2 + 1
             out.append("#" * depth + " " + _inline(m.group(2)))
         elif line.startswith(">"):

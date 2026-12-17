@@ -285,6 +285,7 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
         timer = threading.Timer(s.run_timeout_s, proc.kill)
         timer.start()
         try:
+            assert proc.stdout is not None      # Popen(stdout=PIPE)
             for line in proc.stdout:
                 log.write(line)
                 try:

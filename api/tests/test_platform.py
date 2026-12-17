@@ -90,10 +90,10 @@ def test_chat_turn_proposal_approval_and_usage(client_for, env, monkeypatch):
     assert proposals[0]["status"] == "pending" and proposals[0]["target"] == "CR-1"
     assert admin.post(f"/api/proposals/{pid}/approve", json={}).status_code == 412
 
-    import platform_api.main as m
+    from platform_api import jira as jira_mod
     posted = {}
-    monkeypatch.setattr(m.jira_api, "verify", lambda site, e, t, cloud="": {"accountId": "acc", "displayName": "Boss B", "base": site})
-    monkeypatch.setattr(m.jira_api, "post_comment",
+    monkeypatch.setattr(jira_mod, "verify", lambda site, e, t, cloud="": {"accountId": "acc", "displayName": "Boss B", "base": site})
+    monkeypatch.setattr(jira_mod, "post_comment",
                         lambda site, e, t, key, body, base="": posted.update(key=key, body=body, token=t, base=base) or {"commentId": "9"})
     assert admin.put("/api/me/jira", json={"email": "boss@unicommerce.com", "token": "tok-1234567890"}).status_code == 200
     r = admin.post(f"/api/proposals/{pid}/approve", json={})

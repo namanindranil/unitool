@@ -1,0 +1,29 @@
+"""Shape database objects into API responses. One place, so every endpoint returns the same fields."""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any
+
+from platform_api.db import Proposal, User
+from platform_api.policy import allowed_tool_ids
+
+
+def iso(dt: datetime | None) -> str | None:
+    """SQLite drops timezone info on read; every timestamp is stored in UTC, so label it as UTC."""
+    if dt is None:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.isoformat()
+
+
+def user_out(u: User, tool_ids: list[str]) -> dict[str, Any]:
+    return {"id": u.id, "email": u.email, "name": u.name, "picture": u.picture, "isAdmin": u.is_admin,
+            "disabled": u.disabled, "role": {"id": u.role.id, "name": u.role.name} if u.role else None,
+            "skills": allowed_tool_ids(u, tool_ids), "extraSkills": [x.skill_id for x in u.extra_skills],
+            "lastSeenAt": iso(u.last_seen_at), "createdAt": iso(u.created_at)}
+
+
+def proposal_out(p: Proposal) -> dict[str, Any]:
+    return {"id": p.id, "runId": p.run_id, "kind": p.kind, "target": p.target, "body": p.body, "status": p.status,
+            "result": p.result, "createdAt": iso(p.created_at), "decidedAt": iso(p.decided_at)}

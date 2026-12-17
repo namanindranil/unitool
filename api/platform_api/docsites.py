@@ -88,8 +88,9 @@ def _get(session: requests.Session, url: str, **kw) -> requests.Response:
 def _store(db: Session, *, slug: str, title: str, url: str, body_md: str, site_label: str, categories: list[str]) -> bool:
     """Create or update one doc note. Returns True when created."""
     note = db.scalar(select(KbNote).where(KbNote.slug == slug))
-    created = note is None
-    if created:
+    created = False
+    if note is None:
+        created = True
         note = KbNote(slug=slug, title=title[:200], type="doc")
         db.add(note)
         db.flush()

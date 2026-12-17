@@ -22,7 +22,7 @@ MODEL_OPTIONS = [
     {"id": "claude-opus-5-5", "label": "Opus 5.5", "input": 4.00, "output": 20.00,
      "note": "Most capable Opus. For the hardest, highest-stakes analysis."},
 ]
-MODEL_IDS = {m["id"] for m in MODEL_OPTIONS}
+MODEL_IDS: set[str] = {str(m["id"]) for m in MODEL_OPTIONS}
 
 CONNECTION_LABELS = {"mysql-agent": "MySQL replicas", "unitrail": "Unitrail logs", "kapture": "Kapture", "kibana": "Kibana"}
 

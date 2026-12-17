@@ -29,7 +29,7 @@ def check_bash(command: str) -> None:
     convert = rf"{py} -I {conv} '\./input/attachments/({SAFE_NAME})'"
     for pattern in (download, convert):
         m = re.fullmatch(pattern, command.strip())
-        if m and ".." not in m.group(m.lastindex):
+        if m and ".." not in m.group(m.lastindex or 0):
             return
     deny("only the attachment download command returned by downloadJiraIssueAttachment and the converter "
          "command from input/context.md may run")

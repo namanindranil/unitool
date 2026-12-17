@@ -70,7 +70,7 @@ def test_session_expires_after_fixed_hours(client_for, monkeypatch):
     """The sign-in time in the session sets a hard limit, even while the cookie itself is still valid."""
     from dataclasses import replace
 
-    from platform_api import rbac
+    from platform_api import deps as rbac
     c = client_for("expiry@unicommerce.com")
     assert c.get("/api/me").status_code == 200
     one_hour = replace(rbac.get_settings(), session_hours=1)
@@ -148,7 +148,7 @@ def test_dev_login_is_off_outside_local_and_test(app, monkeypatch):
 
     from fastapi.testclient import TestClient
 
-    from platform_api import auth
+    from platform_api.routers import auth
     prod_like = replace(auth.get_settings(), env="staging")
     monkeypatch.setattr(auth, "get_settings", lambda: prod_like)
     with TestClient(app) as c:

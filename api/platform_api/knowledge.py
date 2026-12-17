@@ -544,7 +544,8 @@ def import_seed(db: Session, sonic_skill: Path | None, oncall_dir: Path | None) 
         # 3) RCA docs -> incident notes linked to tenant, server and Kapture ticket
         for rca in sorted((psd / "rca").glob("*.md")) if (psd / "rca").is_dir() else []:
             doc = rca.read_text()
-            title = (re.search(r"^#\s+(.+)$", doc, re.M) or [None, rca.stem])[1].replace("RCA —", "").replace("RCA:", "").strip()
+            heading = re.search(r"^#\s+(.+)$", doc, re.M)
+            title = (heading.group(1) if heading else rca.stem).replace("RCA —", "").replace("RCA:", "").strip()
             summary_part = re.split(r"\n## 2", doc, maxsplit=1)[0]
             n = upsert_note(db, "incident_pattern", title[:180], body=summary_part[:6000])
             add_fact(n, f"Full RCA: {rca.name}", "seed: on-call rca/" + rca.name)

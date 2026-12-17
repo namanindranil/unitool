@@ -267,6 +267,7 @@ def init_db(url: str) -> None:
 def _add_missing_columns() -> None:
     """Tiny forward-only migration for the pilot's SQLite file (Postgres starts from create_all)."""
     from sqlalchemy import inspect, text
+    assert _engine is not None, "init_db() first"
     insp = inspect(_engine)
     wanted = {"conversations": {"session_totals": "JSON"}, "jira_credentials": {"api_base": "VARCHAR(200)"}}
     with _engine.begin() as conn:

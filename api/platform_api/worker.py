@@ -8,6 +8,7 @@ import threading
 import traceback
 
 from platform_api import knowledge
+from platform_api.services import tool_settings
 from platform_api.config import Settings
 from platform_api.db import (
     Conversation,
@@ -94,13 +95,7 @@ class Worker:
         run = db.get(Run, run_id)
         conv = db.get(Conversation, run.conversation_id)
         user = db.get(User, run.user_id)
-        skill = self.skills[run.skill_id]
-        from dataclasses import replace as _replace
-
-        from platform_api.db import ToolSetting
-        override = db.get(ToolSetting, skill.id)
-        if override and override.model:
-            skill = _replace(skill, model=override.model)
+        skill = tool_settings.effective(db, self.skills[run.skill_id])
         prompt_msg = db.query(Message).filter_by(run_id=run_id, role="user").one()
 
         def emit(kind: str, payload: dict) -> None:
