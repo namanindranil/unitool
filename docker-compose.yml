@@ -39,8 +39,8 @@ services:
 
   # ---- The whole platform as it runs in staging: docker compose --profile stack up -d --build ----
   # API on http://localhost:8080, separate worker, launcher, and one container per turn.
-  # Needs in .env: SECRET_KEY, ENC_KEY, LAUNCHER_TOKEN (32+ characters), and CLAUDE_CODE_OAUTH_TOKEN or
-  # PLATFORM_ANTHROPIC_API_KEY. Data lives in UNITOOL_DATA, mounted at the same path in every container so the
+  # Needs in .env: SECRET_KEY, ENC_KEY and LAUNCHER_TOKEN (32+ characters). Claude credentials are set per tool or
+  # per person in the app. Data lives in UNITOOL_DATA, mounted at the same path in every container so the
   # launcher's mount paths mean the same thing to Docker.
   api:
     profiles: [stack]

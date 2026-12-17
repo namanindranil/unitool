@@ -99,7 +99,7 @@ def test_container_layout_command_and_mcp_config(app, env, monkeypatch):
     assert servers["atlassian"]["args"] == ["-I", "/opt/unitool/atlassian_mcp.py"]
     assert servers["atlassian"]["env"]["ATLASSIAN_TOKEN"] == "jira-tok"
     assert servers["platform"]["command"] == "/usr/local/bin/python"
-    e = runner.env(s, tool, "/work/.claude", lay)
+    e = runner.env(s, tool, {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, "/work/.claude", lay)
     assert "HOME" not in e and "PATH" not in e and e["PLATFORM_CONVERT"] == "/opt/unitool/convert.py"
 
 
@@ -109,7 +109,6 @@ def test_tools_with_unpackaged_connectors_do_not_run_in_containers(app, env, mon
     from platform_api import runner
     from platform_api.config import get_settings
     from platform_api.tools import load_tools
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
     s = replace(get_settings(), run_isolation="container")
     tools = load_tools(s)
     assert runner.isolation(s, tmp_path / "a", None, tools["sonic"]).container is False      # needs mysql-agent
@@ -123,7 +122,6 @@ def test_run_turn_in_a_container_through_the_launcher(app, env, monkeypatch, tmp
     from platform_api import runner
     from platform_api.config import get_settings
     from platform_api.tools import load_tools
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
     s = replace(get_settings(), run_isolation="container")
     tool = replace(load_tools(s)["sonic"], mcp_servers=(), repos=())
     started = {}
@@ -148,6 +146,7 @@ def test_run_turn_in_a_container_through_the_launcher(app, env, monkeypatch, tmp
     res, _, files = runner.run_turn(s=s, skill=tool, repos={}, workdir=workdir, prompt="Run on CR-1",
                                     user_name="U", user_email="u@unicommerce.com", resume=None,
                                     emit=lambda k, p: events.append(k), run_token="rt",
+                                    credential={"CLAUDE_CODE_OAUTH_TOKEN": "tok"},
                                     jira_login=("u@unicommerce.com", "jira-tok", ""), run_id="cd" * 16)
     assert not res.is_error and res.final_text
     spec = started["spec"]
@@ -220,7 +219,6 @@ def test_turn_runs_in_a_real_hardened_container(app, env, monkeypatch):
     from platform_api import runner
     from platform_api.config import get_settings
     from platform_api.tools import load_tools
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
     # The test suite points HOME at a temp folder; keep the Docker client's own config (context, credentials).
     monkeypatch.setenv("DOCKER_CONFIG", os.path.join(os.path.expanduser("~" + getpass.getuser()), ".docker"))
     monkeypatch.setattr(runner, "_LAUNCHER", None)
@@ -231,7 +229,8 @@ def test_turn_runs_in_a_real_hardened_container(app, env, monkeypatch):
     workdir.mkdir(parents=True, exist_ok=True)
     res, _, files = runner.run_turn(s=s, skill=tool, repos={}, workdir=workdir, prompt="Run on CR-1",
                                     user_name="U", user_email="u@unicommerce.com", resume=None,
-                                    emit=lambda k, p: None, run_token="rt", run_id="ef" * 16)
+                                    emit=lambda k, p: None, run_token="rt", run_id="ef" * 16,
+                                    credential={"CLAUDE_CODE_OAUTH_TOKEN": "tok"})
     assert not res.is_error, res.error
     assert res.session_id == "sess-1" and any(f["name"] == "CR-1-sonic-v1.md" for f in files)
     assert (workdir / "out" / "CR-1-sonic-v1.md").exists()

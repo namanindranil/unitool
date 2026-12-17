@@ -14,6 +14,8 @@ with open(log, "a") as fh:
     mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text()).get("mcpServers", {})
     kap = (mcp.get("kapture") or {}).get("env") or {}
     fh.write(json.dumps({"argv": argv, "cwd": os.getcwd(), "env_has_key": "ANTHROPIC_API_KEY" in os.environ,
+                         "key_last4": os.environ.get("ANTHROPIC_API_KEY", "")[-4:],
+                         "token_last4": os.environ.get("CLAUDE_CODE_OAUTH_TOKEN", "")[-4:],
                          "servers": sorted(mcp), "kapture_user": kap.get("KAPTURE_USERNAME"),
                          "kapture_pw": kap.get("KAPTURE_PASSWORD")}) + "\n")
 prompt = argv[argv.index("-p") + 1]

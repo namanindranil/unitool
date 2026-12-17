@@ -10,7 +10,6 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from platform_api import knowledge as kb
-from platform_api import policy
 from platform_api.config import get_settings
 from platform_api.db import SessionLocal, init_db
 from platform_api.metrics import MetricsMiddleware
@@ -32,9 +31,11 @@ from platform_api.routers import (
     teams,
     web,
 )
+from platform_api.routers import tools as tools_router
 from platform_api.security import Vault
+from platform_api.services import tool_import
 from platform_api.services.runs import DbRunQueue
-from platform_api.tools import load_tools
+from platform_api.services.tool_registry import ToolRegistry
 from platform_api.web_security import CsrfMiddleware, SecurityHeadersMiddleware
 from platform_api.worker import WorkerPool
 
@@ -52,9 +53,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     import anyio.to_thread
     anyio.to_thread.current_default_thread_limiter().total_tokens = S.db_pool_size + S.db_max_overflow
     init_db(S.database_url, migrate=S.migrate_on_start, pool_size=S.db_pool_size, max_overflow=S.db_max_overflow)
-    app.state.skills = load_tools(S)
-    policy.EVERYONE.clear()
-    policy.EVERYONE.update(t.id for t in app.state.skills.values() if t.everyone)
+    app.state.registry = ToolRegistry(S)
+    with SessionLocal() as db:
+        tool_import.import_if_empty(db, S)                 # first start: tools/*.yaml become version 1
+        tool_count = len(app.state.registry.get(db))
     app.state.repos = load_repos(S)
     app.state.vault = Vault.from_settings(S)
     app.state.queue = DbRunQueue(SessionLocal)
@@ -62,10 +64,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         kb.ensure_index(db)
     pool = None
     if S.workers_in_api:
-        pool = WorkerPool(S, app.state.skills, app.state.repos, app.state.vault, slots=S.workers,
+        pool = WorkerPool(S, app.state.registry, app.state.repos, app.state.vault, slots=S.workers,
                           wake=app.state.queue.wake)
         pool.start()
-    log.info("Unitool started", extra={"env": S.env, "tools": len(app.state.skills), "workers_in_api": bool(pool)})
+    log.info("Unitool started", extra={"env": S.env, "tools": tool_count, "workers_in_api": bool(pool)})
     yield
     if pool is not None:
         pool.stop(grace_s=10)
@@ -100,6 +102,6 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
 
 
 for module in (health, auth, me, conversations, proposals, connections, admin_users, teams, admin_reports,
-               admin_tools, admin_knowledge, internal):
+               admin_tools, tools_router, admin_knowledge, internal):
     app.include_router(module.router)
 web.mount(app, S)          # last: its catch-all route serves the web app for every other path

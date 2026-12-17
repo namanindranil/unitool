@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, ago, Conversation, ConversationSummary, duration, Me, money, Proposal, RunEventT, RunT, Skill } from "../api";
+import { api, ago, Budget, Conversation, ConversationSummary, duration, Me, modelLabel, money, Proposal, RunEventT, RunT, Skill } from "../api";
 import { Alert, Check, Chevron, Download, External, FileText, Lock, Pencil, Plus, Send, Shield, Spinner, Trash } from "../components/Icons";
 import { Link, navigate } from "../router";
 
@@ -27,6 +27,7 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   const [conv, setConv] = useState<Conversation | null>(null);
   const [live, setLive] = useState<Live>(emptyLive);
   const [newSkill, setNewSkill] = useState<string | null>(null);
+  const [newModel, setNewModel] = useState("");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [error, setError] = useState("");
@@ -36,6 +37,9 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
 
   const skillId = conv?.skillId ?? newSkill ?? mine[0]?.id ?? null;
   const skill = skills.find((s) => s.id === skillId) ?? null;
+  const chosenModel = (conv ? conv.model : newModel) || skill?.model || "";
+  const blocked = skill?.claudeBlocked ?? null;
+  const outOfBudget = !!skill?.budget && skill.budget.left < 0.05;
 
   const load = useCallback(async (id: string) => {
     const c = await api.get<Conversation>(`/api/conversations/${id}`);
@@ -65,12 +69,13 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
         src.close();
         load(id).then(() => setLive(emptyLive));
         reloadConvs();
+        reloadSkills();               // this month's budget changed
       }
     };
     ["step", "blocked", "notice", "text", "file", "status", "proposal", "proposal_update", "error"].forEach((k) => src.addEventListener(k, add(k)));
     src.addEventListener("idle", () => { src.close(); load(id).then(() => setLive(emptyLive)); });
     src.onerror = () => { /* EventSource retries by itself */ };
-  }, [load, reloadConvs]);
+  }, [load, reloadConvs, reloadSkills]);
 
   useEffect(() => {
     es.current?.close();
@@ -87,6 +92,7 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   useEffect(() => {
     const q = new URLSearchParams(location.search).get("skill");
     if (!cid && q) setNewSkill(q);
+    if (!cid) setNewModel("");
   }, [cid, path]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [conv?.messages.length, live.steps.length, live.texts.length]);
@@ -99,7 +105,7 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
     setSending(true); setError("");
     try {
       if (!conv) {
-        const r = await api.post<{ id: string }>("/api/conversations", { skillId, text: body });
+        const r = await api.post<{ id: string }>("/api/conversations", { skillId, text: body, model: newModel });
         setText("");
         await reloadConvs();
         navigate(`/c/${r.id}`);
@@ -109,8 +115,14 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
         const c = await load(conv.id);
         follow(conv.id, Math.max(0, c.lastEventId - 20), r.runId);
       }
-    } catch (e) { setError((e as Error).message); }
+    } catch (e) { setError((e as Error).message); reloadSkills(); }
     finally { setSending(false); }
+  }
+
+  async function pickModel(model: string) {
+    if (!conv) { setNewModel(model === skill?.model ? "" : model); return; }
+    try { const r = await api.put<{ model: string }>(`/api/conversations/${conv.id}/model`, { model }); setConv({ ...conv, model: r.model === skill?.model ? "" : r.model }); }
+    catch (e) { setError((e as Error).message); }
   }
 
   const lastRun = conv?.runs[conv.runs.length - 1];
@@ -183,14 +195,14 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
             {conv?.messages.map((m) => m.role === "user" ? (
               <div key={m.id} className="bubble-user">{m.content}</div>
             ) : (
-              <AssistantTurn key={m.id} me={me} conv={conv} run={conv.runs.find((r) => r.id === m.runId)} content={m.content}
+              <AssistantTurn key={m.id} me={me} conv={conv} run={conv.runs.find((r) => r.id === m.runId)} content={m.content} mark={skill?.mark ?? "AI"}
                              onChanged={() => load(conv.id)} />
             ))}
             {conv && conv.runs.filter((r) => r.status === "failed").map((r) => !conv.messages.some((m) => m.role === "assistant" && m.runId === r.id) && (
               <div key={r.id} className="note note-danger"><Alert size={16} color="#b71c1c" /><span>That run failed: {r.error || "unknown error"}. Send your message again to retry.</span></div>
             ))}
             {conv && live.runId && (
-              <LiveTurn live={live} conv={conv} me={me} onChanged={() => load(conv.id)} />
+              <LiveTurn live={live} conv={conv} me={me} mark={skill?.mark ?? "AI"} onChanged={() => load(conv.id)} />
             )}
             {conv && busy && !live.runId && <div className="activity"><div className="activity-head static"><Spinner /> <span>Starting…</span></div></div>}
             <div ref={bottom} />
@@ -199,17 +211,32 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
 
         <div className="composer-wrap">
           {error && <div className="note note-danger composer-error">{error}</div>}
+          {skill && blocked && (
+            <div className="note note-warning composer-error" role="status">
+              <span>{blocked}</span>
+              {skill.claudeMode === "user_login" && <Link to="/connections" className="btn btn-secondary btn-sm">Connect Claude</Link>}
+            </div>
+          )}
+          {skill && !blocked && outOfBudget && skill.budget && <AskForMore skill={skill} budget={skill.budget} onDone={reloadSkills} />}
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label htmlFor="composer" className="sr-only">Message</label>
-            <textarea id="composer" rows={2} value={text} disabled={!skill}
+            <textarea id="composer" rows={2} value={text} disabled={!skill || !!blocked}
                       placeholder={skill ? (conv ? "Reply, or ask a follow-up" : `Message ${skill.name}`) : "No tool available"}
                       onChange={(e) => setText(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } }} />
             <div className="composer-row">
               {skill && <span className="chip chip-purple">{skill.name}</span>}
-              <span className="muted small">{skill ? "Uses " + skill.connections.join(" · ") : ""}</span>
+              {skill && skill.models.length > 1 ? (
+                <>
+                  <label className="sr-only" htmlFor="model-pick">Model for this chat</label>
+                  <select id="model-pick" className="input input-sm model-pick" value={chosenModel} disabled={busy} onChange={(e) => pickModel(e.target.value)}>
+                    {skill.models.map((m) => <option key={m} value={m}>{modelLabel(m)}{m === skill.model ? " (default)" : ""}</option>)}
+                  </select>
+                </>
+              ) : skill ? <span className="muted small">{modelLabel(chosenModel)}</span> : null}
               <span className="grow" />
-              <button className="btn btn-primary btn-icon" type="submit" aria-label="Send" disabled={busy || !text.trim() || !skill}>
+              {skill?.budget && <BudgetChip b={skill.budget} />}
+              <button className="btn btn-primary btn-icon" type="submit" aria-label="Send" disabled={busy || !text.trim() || !skill || !!blocked || outOfBudget}>
                 {busy ? <Spinner /> : <Send />}
               </button>
             </div>
@@ -225,7 +252,16 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
             <div className="strong">{skill.name}</div>
             <div className="muted small">{skill.description}</div>
             <div className="chips"><span className="muted small">Skills</span>{skill.skills.map((x) => <span key={x} className="chip chip-purple">{x}</span>)}</div>
-            <div className="muted small">Model {skill.model.replace("claude-", "")} · effort {skill.effort}</div>
+            <div className="muted small">Model {modelLabel(chosenModel)} · effort {skill.effort}</div>
+            <div className="muted small">{skill.claudeMode === "user_login" ? "Runs on your own Claude account" : "Runs on the tool's Claude key"}</div>
+          </section>
+        )}
+        {skill?.budget && (
+          <section className="ctx-sec">
+            <h3 className="side-h">This month</h3>
+            <BudgetMeter label="You" spent={skill.budget.userSpent} cap={skill.budget.userCap} />
+            <BudgetMeter label={`${skill.name}, everyone`} spent={skill.budget.toolSpent} cap={skill.budget.toolCap} />
+            <div className="muted small">Resets {skill.budget.resetsAt ? new Date(skill.budget.resetsAt).toLocaleDateString(undefined, { day: "numeric", month: "long" }) : "on the 1st"}</div>
           </section>
         )}
         {skill && (
@@ -265,6 +301,56 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
           </section>
         )}
       </aside>
+    </div>
+  );
+}
+
+function BudgetChip({ b }: { b: Budget }) {
+  const cls = b.left < 0.05 ? "chip-danger" : b.warning ? "chip-gold" : "chip-grey";
+  return <span className={"chip " + cls} title={`You: ${money(b.userSpent)} of ${money(b.userCap)} · tool: ${money(b.toolSpent)} of ${money(b.toolCap)}`}>{money(b.left)} left this month</span>;
+}
+
+function BudgetMeter({ label, spent, cap }: { label: string; spent: number; cap: number }) {
+  const pct = cap > 0 ? Math.min(100, Math.round((100 * spent) / cap)) : 100;
+  return (
+    <div className="stack-4">
+      <div className="row-8 small"><span className="grow">{label}</span><span className="muted">{money(spent)} of {money(cap)}</span></div>
+      <div className="meter" role="meter" aria-label={`${label}: spend this month`} aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+        <div className={"meter-fill" + (pct >= 80 ? " warn" : "")} style={{ width: `${pct}%` }} />
+      </div>
+    </div>
+  );
+}
+
+function AskForMore({ skill, budget, onDone }: { skill: Skill; budget: Budget; onDone: () => Promise<void> }) {
+  const toolOut = budget.toolLeftOut;
+  const [open, setOpen] = useState(false);
+  const [amount, setAmount] = useState(String(Math.max(budget.userCap * 2, budget.userCap + 5)));
+  const [reason, setReason] = useState("");
+  const [state, setState] = useState<"" | "sent" | string>("");
+  const reset = budget.resetsAt ? new Date(budget.resetsAt).toLocaleDateString(undefined, { day: "numeric", month: "long" }) : "the 1st";
+  if (toolOut) {
+    return <div className="note note-warning composer-error" role="status">{skill.name} has used its {money(budget.toolCap)} for this month. It starts again on {reset}. Ask the {skill.ownerTeam} team's admins to raise the tool's cap.</div>;
+  }
+  return (
+    <div className="note note-warning composer-error stack-8" role="status">
+      <div className="row-8"><span className="grow">You have used your {money(budget.userCap)} on {skill.name} this month. It starts again on {reset}.</span>
+        {state !== "sent" && !open && <button className="btn btn-secondary btn-sm" onClick={() => setOpen(true)}>Ask for more</button>}</div>
+      {state === "sent" && <span>Request sent to the {skill.ownerTeam} team's admins.</span>}
+      {open && state !== "sent" && (
+        <form className="row-8" onSubmit={async (e) => {
+          e.preventDefault();
+          try { await api.post(`/api/skills/${skill.id}/cap-requests`, { amount: Number(amount), reason }); setState("sent"); setOpen(false); await onDone(); }
+          catch (x) { setState((x as Error).message); }
+        }}>
+          <label className="sr-only" htmlFor="more-amount">New monthly cap in dollars</label>
+          <input id="more-amount" className="input input-sm amount" type="number" min="0" step="1" value={amount} onChange={(e) => setAmount(e.target.value)} />
+          <label className="sr-only" htmlFor="more-reason">Why</label>
+          <input id="more-reason" className="input input-sm grow" maxLength={300} placeholder="Why (for example, release week)" value={reason} onChange={(e) => setReason(e.target.value)} />
+          <button className="btn btn-primary btn-sm" type="submit">Send</button>
+        </form>
+      )}
+      {state && state !== "sent" && <span className="text-danger">{state}</span>}
     </div>
   );
 }
@@ -367,7 +453,7 @@ function ProposalCard({ p, me, onChanged }: { p: Proposal; me: Me; onChanged: ()
   );
 }
 
-function AssistantTurn({ me, conv, run, content, onChanged }: { me: Me; conv: Conversation; run?: RunT; content: string; onChanged: () => void }) {
+function AssistantTurn({ me, conv, run, content, mark, onChanged }: { me: Me; conv: Conversation; run?: RunT; content: string; mark: string; onChanged: () => void }) {
   const files = useMemo(() => {
     const seen = new Map<string, RunEventT>();
     (run?.events ?? []).filter((e) => e.kind === "file").forEach((e) => seen.set(e.name ?? "", e));
@@ -376,7 +462,7 @@ function AssistantTurn({ me, conv, run, content, onChanged }: { me: Me; conv: Co
   const proposals = conv.proposals.filter((p) => p.runId === run?.id);
   return (
     <div className="turn">
-      <span className="turn-mark" aria-hidden="true">{conv.skillId === "sonic" ? "CR" : "OC"}</span>
+      <span className="turn-mark" aria-hidden="true">{mark}</span>
       <div className="turn-body">
         {run && <Activity steps={run.events} run={run} running={false} />}
         <Md text={content} />
@@ -387,11 +473,11 @@ function AssistantTurn({ me, conv, run, content, onChanged }: { me: Me; conv: Co
   );
 }
 
-function LiveTurn({ live, conv, me, onChanged }: { live: Live; conv: Conversation; me: Me; onChanged: () => void }) {
+function LiveTurn({ live, conv, me, mark, onChanged }: { live: Live; conv: Conversation; me: Me; mark: string; onChanged: () => void }) {
   const proposals = conv.proposals.filter((p) => p.runId === live.runId);
   return (
     <div className="turn">
-      <span className="turn-mark" aria-hidden="true">{conv.skillId === "sonic" ? "CR" : "OC"}</span>
+      <span className="turn-mark" aria-hidden="true">{mark}</span>
       <div className="turn-body">
         <Activity steps={live.steps} running />
         {live.texts.length > 0 && <Md text={live.texts[live.texts.length - 1]} />}

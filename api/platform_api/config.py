@@ -38,6 +38,7 @@ class Settings:
     claude_bin: str
     model: str
     run_timeout_s: int
+    run_budget_max_usd: float           # the most one run may spend (also limited by what is left under the caps)
     workers: int
     python: str
     tools_dir: Path
@@ -163,6 +164,7 @@ def get_settings() -> Settings:
         claude_bin=os.environ.get("CLAUDE_BIN", "claude"),
         model=os.environ.get("MODEL", "claude-opus-5-5"),
         run_timeout_s=int(os.environ.get("RUN_TIMEOUT_S", "2400")),
+        run_budget_max_usd=float(os.environ.get("RUN_BUDGET_MAX_USD", "3")),
         workers=int(os.environ.get("WORKERS", "2")),
         python=os.environ.get("PLATFORM_PYTHON", sys.executable),
         tools_dir=Path(os.environ.get("TOOLS_DIR", os.environ.get("SKILLS_MANIFEST_DIR", str(ROOT / "tools")))),

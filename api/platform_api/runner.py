@@ -256,7 +256,7 @@ def hooks(s: Settings, layout: RunLayout | None = None) -> str:
 
 def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp_file: Path | str,
             repo_paths: list[Path] | list[str], resume: str | None, strict_mcp: bool = False,
-            layout: RunLayout | None = None) -> list[str]:
+            layout: RunLayout | None = None, budget_usd: float | None = None) -> list[str]:
     atl = layout.atl_prefix if layout else ATL
     py, pkg = (layout.python, layout.pkg) if layout else (s.python, str(PKG))
     allowed = ["Edit(./out/**)", "Write(./out/**)"] + list(skill.tools)
@@ -284,16 +284,9 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp
         cmd.append("--strict-mcp-config")          # only this tool's servers: nothing from the host's Claude config
     if resume:
         cmd += ["--resume", resume]
+    if budget_usd is not None:
+        cmd += ["--max-budget-usd", f"{budget_usd:.2f}"]      # hard stop: what is left under this month's caps
     return cmd
-
-
-def explicit_credential() -> dict[str, str]:
-    """The Claude credential runs use when one is configured, instead of the host's interactive login."""
-    if os.environ.get("PLATFORM_ANTHROPIC_API_KEY"):
-        return {"ANTHROPIC_API_KEY": os.environ["PLATFORM_ANTHROPIC_API_KEY"]}
-    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
-        return {"CLAUDE_CODE_OAUTH_TOKEN": os.environ["CLAUDE_CODE_OAUTH_TOKEN"]}
-    return {}
 
 
 @dataclass(frozen=True)
@@ -312,9 +305,6 @@ def isolation(s: Settings, workdir: Path, resume: str | None, skill: Skill | Non
         return Isolation(None, resume)
     from platform_api.connectors import packaged
     container = s.run_isolation == "container" and (skill is None or packaged(skill.mcp_servers))
-    if not explicit_credential():
-        raise RunError("Runs are isolated (RUN_ISOLATION=config) but no Claude credential is configured. "
-                       "Set PLATFORM_ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN.")
     config_dir = workdir / ".claude"
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if resume and not any(config_dir.glob(f"projects/*/{resume}.jsonl")):
@@ -323,17 +313,19 @@ def isolation(s: Settings, workdir: Path, resume: str | None, skill: Skill | Non
     return Isolation(config_dir, resume, container=container)
 
 
-def env(s: Settings, skill: Skill, config_dir: Path | str | None = None, layout: RunLayout | None = None
-        ) -> dict[str, str]:
+def env(s: Settings, skill: Skill, credential: dict[str, str], config_dir: Path | str | None = None,
+        layout: RunLayout | None = None) -> dict[str, str]:
+    """The run's whole environment. `credential` is the tool's org key or the user's own Claude login
+    (services.claude_access); nothing is inherited from this server's environment or login."""
+    if set(credential) not in ({"ANTHROPIC_API_KEY"}, {"CLAUDE_CODE_OAUTH_TOKEN"}) or not all(credential.values()):
+        raise RunError("This run has no Claude credential.")
     container = bool(layout and layout.container)
     keep = () if container else ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL", "SSL_CERT_FILE")
     e = {k: os.environ[k] for k in keep if k in os.environ}
     py, pkg = (layout.python, layout.pkg) if layout else (s.python, str(PKG))
     e.update({"PLATFORM_PY": py, "PLATFORM_CONVERT": f"{pkg}/convert.py",
               "PLATFORM_ATTACHMENTS": "1" if skill.attachments else "0", "MAX_MCP_OUTPUT_TOKENS": "25000"})
-    # Auth, in order: org API key (production) > long-lived subscription token from
-    # `claude setup-token` (pilot, unattended) > the interactive `claude auth login` session.
-    e.update(explicit_credential())
+    e.update(credential)
     if config_dir is not None:
         e["CLAUDE_CONFIG_DIR"] = str(config_dir)
     return e
@@ -399,8 +391,9 @@ def launcher_for(s: Settings) -> Any:
 
 def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path, prompt: str, user_name: str,
              user_email: str, resume: str | None, emit, known: str = "", run_token: str = "",
-             kapture_login: tuple[str, str] | None = None, jira_login: tuple[str, str, str] | None = None,
-             run_id: str = "") -> tuple[TurnResult, dict[str, str], list[dict]]:
+             credential: dict[str, str], kapture_login: tuple[str, str] | None = None,
+             jira_login: tuple[str, str, str] | None = None, run_id: str = "", budget_usd: float | None = None
+             ) -> tuple[TurnResult, dict[str, str], list[dict]]:
     """emit(kind, payload) is called for every event worth showing. Returns (result, code shas, changed files)."""
     shas, warnings = {}, []
     for name in skill.repos:
@@ -433,8 +426,8 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     os.chmod(mcp_file, 0o600)
     cfg_seen = "/run-config" if layout.container else str(run_cfg)
     argv = command(skill, s, prompt, f"{cfg_seen}/system.md", f"{cfg_seen}/mcp.json", list(layout.repos.values()),
-                   iso.resume, strict_mcp=isolated, layout=layout)
-    run_env = {**env(s, skill, "/work/.claude" if layout.container else iso.config_dir, layout),
+                   iso.resume, strict_mcp=isolated, layout=layout, budget_usd=budget_usd)
+    run_env = {**env(s, skill, credential, "/work/.claude" if layout.container else iso.config_dir, layout),
                "PLATFORM_RUN_TOKEN": run_token, "PLATFORM_INTERNAL_URL": layout.internal_url}
     before = snapshot(workdir / "out")
     res = TurnResult()

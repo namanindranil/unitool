@@ -42,8 +42,9 @@ from platform_api.observability import request_id_var
 from platform_api.repos import Repo
 from platform_api.runner import RunError, run_turn
 from platform_api.security import Vault
+from platform_api.services import claude_access, spend
 from platform_api.services import runs as run_queue
-from platform_api.services import tool_settings
+from platform_api.services.tool_registry import ToolRegistry
 from platform_api.tools import Tool
 
 log = logging.getLogger("platform.worker")
@@ -76,12 +77,18 @@ def turn_usage(prev: dict[str, Any], res: Any) -> tuple[dict[str, Any], dict[str
     return delta, now_
 
 
+def with_chat_model(tool: Tool, chat_model: str) -> Tool:
+    """The tool with the model this chat picked, if the tool allows it; otherwise its default."""
+    from dataclasses import replace
+    return replace(tool, model=chat_model) if chat_model and chat_model in tool.allowed_models else tool
+
+
 class RunExecutor:
     """Runs one claimed turn end to end."""
 
-    def __init__(self, s: Settings, tools: dict[str, Tool], repos: dict[str, Repo], vault: Vault,
+    def __init__(self, s: Settings, registry: ToolRegistry, repos: dict[str, Repo], vault: Vault,
                  worker_id: str) -> None:
-        self.s, self.tools, self.repos, self.vault, self.worker_id = s, tools, repos, vault, worker_id
+        self.s, self.registry, self.repos, self.vault, self.worker_id = s, registry, repos, vault, worker_id
 
     def execute(self, claimed: run_queue.Claimed) -> None:
         token = request_id_var.set(f"run-{claimed.run_id[:12]}")
@@ -110,12 +117,13 @@ class RunExecutor:
             return
         conv = db.get(Conversation, run.conversation_id)
         user = db.get(User, run.user_id)
-        base_tool = self.tools.get(run.skill_id)
+        base_tool = self.registry.get(db).get(run.skill_id)
         prompt_msg = db.query(Message).filter_by(run_id=run.id, role="user").one_or_none()
         if conv is None or user is None or base_tool is None or prompt_msg is None:
             self._finish(db, run, "failed", "this turn's chat, user, tool or message no longer exists")
             return
-        tool = tool_settings.effective(db, base_tool)
+        tool = with_chat_model(base_tool, conv.model)
+        run.tool_version_id, run.claude_mode = tool.version_id, tool.claude_mode
         emit = self._emitter(db, run, conv, user, tool)
         emit("status", {"status": "running"})
         workdir = self.s.data_dir / "conversations" / conv.id
@@ -126,11 +134,17 @@ class RunExecutor:
         jcred = db.get(JiraCredential, user.id) if tool.atlassian_read and self.s.run_isolation != "none" else None
         jira_login = (jcred.email, self.vault.open(jcred.token_enc), jcred.api_base or "") if jcred else None
         try:
+            credential = claude_access.credential_for(db, self.vault, tool, user)
+            try:
+                budget_usd = spend.reserve(db, tool, user, run, self.s.run_budget_max_usd)
+            except ValueError as exc:
+                raise RunError(str(exc)) from exc
             known = knowledge.prefetch(db, f"{conv.title}\n{prompt_msg.content}")
             res, shas, files = run_turn(s=self.s, skill=tool, repos=self.repos, workdir=workdir,
                                         prompt=prompt_msg.content, user_name=user.name, user_email=user.email,
                                         resume=conv.claude_session_id, emit=emit, known=known,
-                                        run_token=claimed.token, kapture_login=kapture_login,
+                                        run_token=claimed.token, credential=credential, budget_usd=budget_usd,
+                                        kapture_login=kapture_login,
                                         jira_login=jira_login, run_id=run.id)
             delta, totals = turn_usage(conv.session_totals or {}, res)
             run.duration_ms = res.duration_ms
@@ -143,7 +157,10 @@ class RunExecutor:
             for f in files:
                 emit("file", f)
             if res.is_error:
-                raise RunError(res.error or "the run failed")
+                error = res.error or "the run failed"
+                if claude_access.looks_like_auth_failure(error):
+                    error = claude_access.note_auth_failure(db, tool, user, error)
+                raise RunError(error)
             db.add(Message(conversation_id=conv.id, role="assistant", content=res.final_text, run_id=run.id))
             audit(db, "run_finished", user_id=user.id, skill_id=tool.id, target=conv.title, outcome="done",
                   run=run.id, cost_usd=run.cost_usd, duration_ms=run.duration_ms)
@@ -187,11 +204,11 @@ class WorkerPool:
     """One dispatcher per process claims a run whenever a slot is free and hands it to a slot thread, so an idle
     process makes one cheap query a second however many slots it has. A reaper fails runs whose worker died."""
 
-    def __init__(self, s: Settings, tools: dict[str, Tool], repos: dict[str, Repo], vault: Vault,
+    def __init__(self, s: Settings, registry: ToolRegistry, repos: dict[str, Repo], vault: Vault,
                  slots: int, worker_id: str | None = None, wake: threading.Event | None = None) -> None:
         self.slots = slots
         self.worker_id = worker_id or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
-        self.executor = RunExecutor(s, tools, repos, vault, self.worker_id)
+        self.executor = RunExecutor(s, registry, repos, vault, self.worker_id)
         self.wake = wake or threading.Event()
         self._free = threading.Semaphore(slots)
         self._pool = ThreadPoolExecutor(max_workers=slots, thread_name_prefix="run-slot")

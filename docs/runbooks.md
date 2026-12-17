@@ -56,8 +56,10 @@ Users re-send their message.
 **Notice:** turns fail with authentication or rate-limit errors from Claude; `unitool_runs_finished_15m{status="failed"}`
 rises for one tool or all tools.
 
-1. Authentication errors: the key or token was revoked or expired. Replace it (Secrets Manager for the org key,
-   `CLAUDE_CODE_OAUTH_TOKEN` for the pilot) and restart the workers.
+1. Authentication errors: the key or token was revoked or expired. For an org-key tool, an admin of the team that
+   owns it sets a new key on its Tools page (it is checked with Anthropic before it is saved; no restart needed).
+   For a user-login tool, the person sees "Claude rejected your login" and connects again with a fresh
+   `claude setup-token` token on the Connections page.
 2. Rate limits: the Console workspace hit its tokens-per-minute limit, or its spend limit. Check the Anthropic
    Console; raise the limit or the usage tier, or spread heavy tools across team workspaces.
 

@@ -14,6 +14,7 @@ from platform_api.db import Conversation, Message, Proposal, Run, RunEvent, User
 from platform_api.policy import Action, require
 from platform_api.presenters import iso, proposal_out
 from platform_api.runner import title_from
+from platform_api.services import claude_access, spend
 from platform_api.services import runs as run_queue
 from platform_api.services.runs import RunQueue
 from platform_api.tools import Tool
@@ -58,14 +59,16 @@ def start_turn(db: Session, queue: RunQueue, user: User, conv: Conversation, tex
     return run
 
 
-def create(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, tool_id: str, text: str
-           ) -> tuple[Conversation, Run]:
+def create(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, tool_id: str, text: str,
+           model: str = "") -> tuple[Conversation, Run]:
     if tool_id not in tools:
         raise HTTPException(404, "Unknown tool")
     require(user, Action.TOOL_USE, tool_id, tool_ids=tools)
     if not tools[tool_id].available:
         raise HTTPException(503, "One of this tool's skill files is missing on the server")
-    conv = Conversation(user_id=user.id, skill_id=tool_id, title=title_from(text))
+    ready(db, tools[tool_id], user)
+    conv = Conversation(user_id=user.id, skill_id=tool_id, title=title_from(text),
+                        model=_checked_model(tools[tool_id], model))
     db.add(conv)
     db.flush()
     return conv, start_turn(db, queue, user, conv, text)
@@ -76,7 +79,35 @@ def send(db: Session, queue: RunQueue, tools: dict[str, Tool], user: User, cid: 
     if conv.skill_id not in tools:
         raise HTTPException(404, "Unknown tool")
     require(user, Action.TOOL_USE, conv.skill_id, tool_ids=tools)
+    ready(db, tools[conv.skill_id], user)
     return start_turn(db, queue, user, conv, text)
+
+
+def _checked_model(tool: Tool, model: str) -> str:
+    """Empty means the tool's default (which follows later changes to it)."""
+    if not model or model == tool.model:
+        return ""
+    if model not in tool.allowed_models:
+        raise HTTPException(400, f"{tool.name} can use: {', '.join(tool.public()['models'])}")
+    return model
+
+
+def set_model(db: Session, tools: dict[str, Tool], user: User, cid: str, model: str) -> dict[str, Any]:
+    conv = get_own(db, user, cid, Action.CONVERSATION_WRITE)
+    tool = tools.get(conv.skill_id)
+    if tool is None:
+        raise HTTPException(404, "Unknown tool")
+    conv.model = _checked_model(tool, model)
+    db.commit()
+    return {"id": conv.id, "model": conv.model or tool.model}
+
+
+def ready(db: Session, tool: Tool, user: User) -> None:
+    """Refuse before queueing when the run could not reach Claude (no fallback to any other credential) or this
+    month's budget is used up."""
+    reason = claude_access.missing_reason(db, tool, user) or spend.refusal(tool, spend.budget(db, tool, user))
+    if reason:
+        raise HTTPException(409, reason)
 
 
 def detail(db: Session, queue: RunQueue, conv: Conversation) -> dict[str, Any]:
@@ -93,6 +124,7 @@ def detail(db: Session, queue: RunQueue, conv: Conversation) -> dict[str, Any]:
     last_event = db.scalar(select(func.max(RunEvent.id)).where(RunEvent.conversation_id == cid)) or 0
     return {
         "id": conv.id, "skillId": conv.skill_id, "title": conv.title, "busy": run_queue.is_busy(db, cid),
+        "model": conv.model,
         "lastEventId": last_event,
         "messages": [{"id": m.id, "role": m.role, "content": m.content, "runId": m.run_id, "at": iso(m.created_at)}
                      for m in messages],

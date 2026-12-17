@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.conftest import wait_run
+from tests.conftest import current_tools, wait_run
 
 API = Path(__file__).resolve().parents[1]
 
@@ -235,7 +235,7 @@ def test_turn_usage_subtracts_previous_session_totals():
 def test_command_uses_skill_model_effort_and_blocks_subagents(app, env):
     from platform_api import runner
     from platform_api.config import get_settings
-    sk = app.state.skills["sonic"]
+    sk = current_tools(app)["sonic"]
     cmd = runner.command(sk, get_settings(), "hi", Path("/s.md"), Path("/m.json"), [], None)
     assert cmd[cmd.index("--model") + 1] == "claude-sonnet-5-5" and cmd[cmd.index("--effort") + 1] == "medium"
     disallowed = cmd[cmd.index("--disallowedTools") + 1].split(",")
@@ -267,10 +267,11 @@ def test_tool_is_mcps_plus_one_or_more_skills(app, env, tmp_path):
     from platform_api import runner
     from platform_api.config import get_settings
     from platform_api.tools import load_tools
-    tools = app.state.skills
+    tools = current_tools(app)
     oncall = tools["oncall"]
     assert [s.name for s in oncall.skills] == ["debug-oncall", "production-server-debug"] and oncall.available
-    assert oncall.files_dir.name == "oncall" and "Kapture" in oncall.public()["connections"]
+    assert oncall.files_dir.parent.name == "oncall" and oncall.files_dir.name == f"v{oncall.version}"
+    assert "Kapture" in oncall.public()["connections"]
     assert oncall.public()["skills"] == ["debug-oncall", "production-server-debug"]
     prompt = runner.build_system_prompt(oncall, "U", "u@unicommerce.com")
     assert prompt.index("# Skill: debug-oncall") < prompt.index("# Skill: production-server-debug")
@@ -288,7 +289,7 @@ def test_tool_is_mcps_plus_one_or_more_skills(app, env, tmp_path):
 def test_qna_is_open_to_everyone_read_only_and_cheap(app, client_for, env):
     from platform_api import runner
     from platform_api.config import get_settings
-    qna = app.state.skills["qna"]
+    qna = current_tools(app)["qna"]
     assert qna.everyone and qna.knowledge == "read" and qna.model == "claude-haiku-5-5"
     assert qna.recommended_model == "claude-haiku-5-5" and not qna.mcp_servers and not qna.proposals
     newbie = client_for("newbie@unicommerce.com")
@@ -327,45 +328,41 @@ def test_admin_changes_tool_model_with_history(client_for, env):
     admin.put("/api/admin/tools/sonic/model", json={"model": "claude-sonnet-5-5"})       # restore for other tests
 
 
-def test_runner_env_auth_precedence(monkeypatch):
-    from types import SimpleNamespace
-
-    from platform_api import runner
-    s, sk = SimpleNamespace(python="py"), SimpleNamespace(attachments=False)
-    for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
-        monkeypatch.delenv(k, raising=False)
-    e = runner.env(s, sk)
-    assert "ANTHROPIC_API_KEY" not in e and "CLAUDE_CODE_OAUTH_TOKEN" not in e   # falls back to the login session
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
-    e = runner.env(s, sk)
-    assert e["CLAUDE_CODE_OAUTH_TOKEN"] == "tok" and "ANTHROPIC_API_KEY" not in e
-    monkeypatch.setenv("PLATFORM_ANTHROPIC_API_KEY", "key")
-    e = runner.env(s, sk)
-    assert e["ANTHROPIC_API_KEY"] == "key" and "CLAUDE_CODE_OAUTH_TOKEN" not in e     # org key wins
-
-
-def test_run_isolation_uses_a_per_chat_claude_config(monkeypatch, tmp_path):
-    """RUN_ISOLATION=config: own config folder, explicit credential only, only the tool's MCP servers."""
-    from dataclasses import replace
+def test_runner_env_takes_only_the_runs_own_credential(monkeypatch):
+    """No fallback: the run gets exactly the credential it is given, never one from this server's environment."""
     from types import SimpleNamespace
 
     import pytest
 
     from platform_api import runner
+    s, sk = SimpleNamespace(python="py"), SimpleNamespace(attachments=False)
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "host-token")
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "host-key")
+    for bad in ({}, {"ANTHROPIC_API_KEY": ""}, {"ANTHROPIC_API_KEY": "k", "CLAUDE_CODE_OAUTH_TOKEN": "t"},
+                {"OTHER": "x"}):
+        with pytest.raises(runner.RunError, match="no Claude credential"):
+            runner.env(s, sk, bad)
+    e = runner.env(s, sk, {"CLAUDE_CODE_OAUTH_TOKEN": "user-tok"})
+    assert e["CLAUDE_CODE_OAUTH_TOKEN"] == "user-tok" and "ANTHROPIC_API_KEY" not in e
+    e = runner.env(s, sk, {"ANTHROPIC_API_KEY": "tool-key"})
+    assert e["ANTHROPIC_API_KEY"] == "tool-key" and "CLAUDE_CODE_OAUTH_TOKEN" not in e
+
+
+def test_run_isolation_uses_a_per_chat_claude_config(monkeypatch, tmp_path):
+    """RUN_ISOLATION=config: own config folder and only the tool's MCP servers."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    from platform_api import runner
     from platform_api.config import get_settings
     s = replace(get_settings(), run_isolation="config")
-    for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
-        monkeypatch.delenv(k, raising=False)
-    with pytest.raises(runner.RunError, match="no Claude credential"):
-        runner.isolation(s, tmp_path, None)              # never fall back to the host's login
-    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
     iso = runner.isolation(s, tmp_path, "old-session")
     assert iso.config_dir == tmp_path / ".claude" and iso.config_dir.is_dir()
     assert iso.resume is None and "fresh session" in iso.notice     # the old session lives in the host config
     (iso.config_dir / "projects" / "x").mkdir(parents=True)
     (iso.config_dir / "projects" / "x" / "sess-2.jsonl").write_text("{}")
     assert runner.isolation(s, tmp_path, "sess-2").resume == "sess-2"
-    e = runner.env(s, SimpleNamespace(attachments=False), iso.config_dir)
+    e = runner.env(s, SimpleNamespace(attachments=False), {"CLAUDE_CODE_OAUTH_TOKEN": "tok"}, iso.config_dir)
     assert e["CLAUDE_CONFIG_DIR"] == str(iso.config_dir) and e["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
     off = runner.isolation(get_settings(), tmp_path, "keep")         # pilot default: unchanged behaviour
     assert off.config_dir is None and off.resume == "keep"
@@ -376,7 +373,7 @@ def test_isolated_runs_load_only_the_tools_mcp_servers(app, env):
 
     from platform_api import runner
     from platform_api.config import get_settings
-    tool = app.state.skills["sonic"] if hasattr(app.state, "skills") else None
+    tool = current_tools(app)["sonic"]
     if tool is None:
         from platform_api.tools import load_tools
         tool = load_tools(get_settings())["sonic"]

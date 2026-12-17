@@ -19,7 +19,8 @@ from platform_api.db import SessionLocal, init_db
 from platform_api.observability import configure_logging
 from platform_api.repos import load_repos
 from platform_api.security import Vault
-from platform_api.tools import load_tools
+from platform_api.services import tool_import
+from platform_api.services.tool_registry import ToolRegistry
 from platform_api.worker import WorkerPool
 
 log = logging.getLogger("platform.worker")
@@ -34,7 +35,9 @@ def main() -> None:
     init_db(s.database_url, migrate=s.migrate_on_start, pool_size=2 * s.worker_slots + 4, max_overflow=4)
     with SessionLocal() as db:
         kb.ensure_index(db)
-    pool = WorkerPool(s, load_tools(s), load_repos(s), Vault.from_settings(s), slots=s.worker_slots)
+    with SessionLocal() as db:
+        tool_import.import_if_empty(db, s)
+    pool = WorkerPool(s, ToolRegistry(s), load_repos(s), Vault.from_settings(s), slots=s.worker_slots)
     stop = threading.Event()
 
     def on_signal(signum: int, _frame: object) -> None:

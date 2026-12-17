@@ -2,8 +2,15 @@
 export type Skill = {
   id: string; name: string; mark: string; description: string; skills: string[]; repos: string[]; connections: string[];
   starterPrompts: string[]; available: boolean; granted: boolean; requested: boolean; model: string; effort: string;
-  recommendedModel: string; everyone: boolean;
+  recommendedModel: string; everyone: boolean; ownerTeam: string; claudeMode: ClaudeMode; models: string[];
+  version: number; claudeBlocked: string | null; budget: Budget | null;
 };
+export type ClaudeMode = "org_key" | "user_login";
+export type Budget = {
+  userCap: number; userSpent: number; toolCap: number; toolSpent: number; left: number; warning: boolean;
+  resetsAt: string | null; toolLeftOut: boolean;
+};
+export type ClaudeLogin = { connected: boolean; last4: string; connectedAt: string | null; error: string };
 export type Role = "member" | "team_admin" | "super_admin";
 export type TeamRef = { id: number; name: string; system: boolean };
 export type Me = {
@@ -11,6 +18,7 @@ export type Me = {
   locked: boolean; team: TeamRef | null;
   skills: string[]; extraSkills: string[]; jira: { connected: boolean; displayName: string; email: string };
   kapture: { connected: boolean; username: string; displayName: string };
+  claude: ClaudeLogin;
   breakGlassLastUse?: { username: string; at: string } | null;
 };
 export const ROLE_LABEL: Record<Role, string> = { member: "Member", team_admin: "Team admin", super_admin: "Super admin" };
@@ -25,7 +33,7 @@ export type Proposal = {
 };
 export type MessageT = { id: number; role: "user" | "assistant"; content: string; runId: string | null; at: string };
 export type Conversation = {
-  id: string; skillId: string; title: string; busy: boolean; lastEventId: number;
+  id: string; skillId: string; title: string; busy: boolean; lastEventId: number; model: string;
   messages: MessageT[]; runs: RunT[]; proposals: Proposal[];
 };
 export type ConversationSummary = { id: string; skillId: string; title: string; updatedAt: string };
@@ -68,6 +76,12 @@ export const api = {
   del: <T,>(p: string) => req<T>("DELETE", p),
 };
 
+export const MODEL_LABEL: Record<string, string> = {
+  "claude-haiku-5-5": "Haiku 5.5", "claude-sonnet-5-5": "Sonnet 5.5", "claude-opus-5-5": "Opus 5.5",
+};
+export function modelLabel(id: string): string {
+  return MODEL_LABEL[id] ?? id.replace("claude-", "");
+}
 export function money(n: number): string {
   return "$" + (n < 10 ? n.toFixed(2) : n.toFixed(0));
 }

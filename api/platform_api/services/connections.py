@@ -21,7 +21,9 @@ from platform_api.tools import Tool
 def me_connections(db: Session, user: User) -> dict[str, Any]:
     cred = db.get(JiraCredential, user.id)
     kc = db.get(KaptureCredential, user.id)
-    return {"jira": {"connected": bool(cred), "displayName": cred.display_name if cred else "",
+    from platform_api.services.claude_access import user_status
+    return {"claude": user_status(db, user),
+            "jira": {"connected": bool(cred), "displayName": cred.display_name if cred else "",
                      "email": cred.email if cred else ""},
             "kapture": {"connected": bool(kc), "username": kc.username if kc else "",
                         "displayName": kc.display_name if kc else ""}}
