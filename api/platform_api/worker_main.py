@@ -33,7 +33,7 @@ def main() -> None:
     init_db(s.database_url, migrate=s.migrate_on_start)
     with SessionLocal() as db:
         kb.ensure_index(db)
-    pool = WorkerPool(s, load_tools(s), load_repos(s), Vault(s.enc_key), slots=s.worker_slots)
+    pool = WorkerPool(s, load_tools(s), load_repos(s), Vault.from_settings(s), slots=s.worker_slots)
     stop = threading.Event()
 
     def on_signal(signum: int, _frame: object) -> None:

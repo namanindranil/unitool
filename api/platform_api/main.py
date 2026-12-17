@@ -50,7 +50,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     policy.EVERYONE.clear()
     policy.EVERYONE.update(t.id for t in app.state.skills.values() if t.everyone)
     app.state.repos = load_repos(S)
-    app.state.vault = Vault(S.enc_key)
+    app.state.vault = Vault.from_settings(S)
     app.state.queue = DbRunQueue(SessionLocal)
     with SessionLocal() as db:
         kb.ensure_index(db)

@@ -26,7 +26,7 @@ class Settings:
     data_dir: Path
     database_url: str
     secret_key: str                 # signs the session cookie
-    enc_key: str                    # Fernet key that encrypts users' Jira tokens
+    enc_key: str                    # local key "k1" (and the key for values sealed before key ids existed)
     base_url: str                   # http://localhost:8000
     allowed_domain: str             # unicommerce.com
     admin_emails: frozenset[str]
@@ -61,6 +61,8 @@ class Settings:
     runner_network: str = "unitool-runs"
     runner_internal_url: str = ""   # how a run container reaches this API (default: internal_url)
     dev_login_private_networks: bool = False   # local Compose stack only: dev login from the Docker network
+    enc_keys: dict = field(default_factory=dict)   # ENC_KEYS: local keyring {id: key}, newest first
+    kms_key_id: str = ""            # AWS KMS key (ARN or alias) for stored credentials
 
     @property
     def google_enabled(self) -> bool:
@@ -75,12 +77,15 @@ class Settings:
         problems = []
         if self.env not in ENVIRONMENTS:
             problems.append(f"ENV must be one of {', '.join(ENVIRONMENTS)}")
-        try:
-            from cryptography.fernet import Fernet
-            Fernet(self.enc_key.encode())
-        except Exception:  # noqa: BLE001
-            problems.append("ENC_KEY is not a valid Fernet key (generate one with: python -c "
-                            "'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')")
+        from cryptography.fernet import Fernet
+        for kid, key in ([("ENC_KEY", self.enc_key)] if self.enc_key else []) + list(self.enc_keys.items()):
+            try:
+                Fernet(key.encode())
+            except Exception:  # noqa: BLE001
+                problems.append(f"{kid} is not a valid key (generate one with: python -c "
+                                "'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')")
+        if not self.enc_key and not self.enc_keys and not self.kms_key_id:
+            problems.append("set KMS_KEY_ID (staging, production) or ENC_KEY (local) to encrypt stored credentials")
         if self.log_format not in ("text", "json"):
             problems.append("LOG_FORMAT must be text or json")
         if not 1 <= self.session_hours <= 24:
@@ -108,6 +113,8 @@ class Settings:
                 problems.append("DATABASE_URL must point to Postgres outside local and test")
             if not self.redis_url:
                 problems.append("REDIS_URL is required outside local and test")
+            if not self.kms_key_id:
+                problems.append("KMS_KEY_ID is required outside local and test (stored credentials use AWS KMS)")
             if self.run_isolation == "none":
                 problems.append("RUN_ISOLATION must not be none outside local and test (runs would see the host's "
                                 "Claude login and settings)")
@@ -122,8 +129,13 @@ def get_settings() -> Settings:
     data_dir = Path(os.environ.get("DATA_DIR", str(Path.home() / "unitool-data"))).expanduser()
     secret = os.environ.get("SECRET_KEY", "")
     enc = os.environ.get("ENC_KEY", "")
-    if not secret or not enc:
-        raise ConfigError("SECRET_KEY and ENC_KEY must be set (see .env.example)")
+    if not secret or not (enc or os.environ.get("ENC_KEYS") or os.environ.get("KMS_KEY_ID")):
+        raise ConfigError("SECRET_KEY and ENC_KEY (or KMS_KEY_ID) must be set (see .env.example)")
+    from platform_api.security import VaultError, parse_keyring
+    try:
+        keyring = parse_keyring(os.environ.get("ENC_KEYS", ""))
+    except VaultError as exc:
+        raise ConfigError(str(exc)) from exc
     subst = {
         "DATA_DIR": str(data_dir),
         # Skill playbooks bundled with Unitool (playbooks/); point elsewhere to use a live checkout instead.
@@ -171,6 +183,8 @@ def get_settings() -> Settings:
         runner_network=os.environ.get("RUNNER_NETWORK", "unitool-runs"),
         runner_internal_url=os.environ.get("RUNNER_INTERNAL_URL", "").rstrip("/"),
         dev_login_private_networks=_bool("DEV_LOGIN_PRIVATE_NETWORKS"),
+        enc_keys=keyring,
+        kms_key_id=os.environ.get("KMS_KEY_ID", "").strip(),
     )
 
 

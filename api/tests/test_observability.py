@@ -62,9 +62,11 @@ def test_json_log_lines_carry_request_id_and_extras():
     ({"env": "staging", "secret_key": "short"}, "SECRET_KEY must be at least 32"),
     ({"env": "production", "database_url": "sqlite:///x.db"}, "DATABASE_URL must point to Postgres"),
     ({"env": "production", "redis_url": ""}, "REDIS_URL is required"),
-    ({"enc_key": "not-a-key"}, "ENC_KEY is not a valid Fernet key"),
+    ({"enc_key": "not-a-key"}, "ENC_KEY is not a valid key"),
     ({"env": "qa"}, "ENV must be one of"),
     ({"run_isolation": "none"}, "RUN_ISOLATION must not be none"),
+    ({"kms_key_id": ""}, "KMS_KEY_ID is required"),
+    ({"enc_key": "", "enc_keys": {}, "kms_key_id": "", "env": "local"}, "set KMS_KEY_ID .staging, production. or ENC_KEY"),
     ({"run_isolation": "vm"}, "RUN_ISOLATION must be none, config or container"),
     ({"connectors_source": "cloud"}, "CONNECTORS_SOURCE must be host or builtin"),
     ({"launcher": "unix:///run/l.sock", "launcher_token": "short"}, "LAUNCHER_TOKEN of at least 32"),
@@ -76,7 +78,8 @@ def test_unsafe_settings_refuse_to_start(env, overrides, problem):
     from platform_api.config import ConfigError, get_settings
     safe = replace(get_settings(), env="production", dev_login=False, base_url="https://unitool.example",
                    secret_key="x" * 40, database_url="postgresql+psycopg://u@h/db", redis_url="redis://r:6379/0",
-                   google_client_id="id", google_client_secret="secret", run_isolation="config")
+                   google_client_id="id", google_client_secret="secret", run_isolation="config",
+                   kms_key_id="alias/unitool")
     safe.validate()
     with pytest.raises(ConfigError, match=problem):
         replace(safe, **overrides).validate()

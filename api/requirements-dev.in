@@ -10,3 +10,4 @@ types-requests
 bandit>=1.8
 pip-audit>=2.7
 fakeredis>=2.26
+moto[kms]>=5,<6
