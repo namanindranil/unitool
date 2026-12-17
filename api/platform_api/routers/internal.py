@@ -1,5 +1,5 @@
-"""Knowledge-base calls from running skills. Authorised by the per-run token alone: random, valid only while its run
-is live, and never sent to a browser."""
+"""Knowledge-base calls from running skills. Authorised by the per-run token alone: random, stored only as a hash,
+valid only while its run is running, and never sent to a browser."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -8,17 +8,21 @@ from sqlalchemy.orm import Session
 from platform_api import knowledge as kb
 from platform_api.db import audit
 from platform_api.deps import get_db
+from platform_api.runner import catalog_server_names
 from platform_api.schemas import KbGetIn, KbProposeIn, KbSearchIn
-from platform_api.worker import RUN_TOKENS
+from platform_api.services import runs
 
 router = APIRouter(prefix="/internal/kb", include_in_schema=False)
 
 
-def run_context(request: Request) -> kb.RunCtx:
-    ctx = RUN_TOKENS.get(request.headers.get("X-Run-Token", ""))
-    if ctx is None:
+def run_context(request: Request, db: Session = Depends(get_db)) -> kb.RunCtx:
+    run = runs.live_run_by_token(db, request.headers.get("X-Run-Token", ""))
+    tool = request.app.state.skills.get(run.skill_id) if run else None
+    if run is None or tool is None:
         raise HTTPException(403, "Not a live skill run")
-    return ctx
+    all_repos = request.app.state.repos
+    return kb.RunCtx(run_id=run.id, user_id=run.user_id, conversation_id=run.conversation_id, skill_id=run.skill_id,
+                     repos={n: all_repos[n] for n in tool.repos if n in all_repos}, catalog=set(catalog_server_names()))
 
 
 @router.post("/search")

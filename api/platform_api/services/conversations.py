@@ -7,6 +7,7 @@ from typing import Any
 
 from fastapi import HTTPException
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from platform_api.db import Conversation, Message, Proposal, Run, RunEvent, User, audit, now
@@ -33,19 +34,26 @@ def list_for(db: Session, user: User) -> list[dict[str, Any]]:
     return [{"id": c.id, "skillId": c.skill_id, "title": c.title, "updatedAt": iso(c.updated_at)} for c in rows]
 
 
+BUSY = "A reply is still being written in this chat"
+
+
 def start_turn(db: Session, queue: RunQueue, user: User, conv: Conversation, text: str) -> Run:
     if queue.is_busy(conv.id):
-        raise HTTPException(409, "A reply is still being written in this chat")
+        raise HTTPException(409, BUSY)
     run = Run(conversation_id=conv.id, user_id=user.id, skill_id=conv.skill_id)
     db.add(run)
-    db.flush()
+    try:
+        db.flush()            # the database allows one queued or running turn per chat
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(409, BUSY) from exc
     db.add(Message(conversation_id=conv.id, role="user", content=text, run_id=run.id))
     db.add(RunEvent(run_id=run.id, conversation_id=conv.id, kind="status", payload={"status": "queued"}))
     conv.updated_at = now()
     audit(db, "run_started", user_id=user.id, skill_id=conv.skill_id, target=conv.title, outcome="queued", run=run.id)
     db.commit()
     if not queue.submit(run.id, conv.id):
-        raise HTTPException(409, "A reply is still being written in this chat")
+        raise HTTPException(409, BUSY)
     return run
 
 

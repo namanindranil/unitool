@@ -144,11 +144,16 @@ def test_recheck_marks_changed_code_stale(kbdb):
 def test_internal_api_requires_live_run_token(app, kbdb):
     from fastapi.testclient import TestClient
 
-    from platform_api.worker import RUN_TOKENS
+    from platform_api.db import Run
+    from platform_api.services.runs import hash_token
     db, ctx, _ = kbdb
     with TestClient(app) as c:
         assert c.post("/internal/kb/search", json={"query": "x"}).status_code == 403
-        RUN_TOKENS["tok-test"] = ctx
+        # A live run: the token is valid only while its run is running, and only its hash is stored.
+        run = Run(id="r1" + ctx.conversation_id[:8], conversation_id=ctx.conversation_id, user_id=ctx.user_id,
+                  skill_id="sonic", status="running", token_hash=hash_token("tok-test"))
+        db.add(run)
+        db.commit()
         try:
             r = c.post("/internal/kb/propose", headers={"X-Run-Token": "tok-test"},
                        json={"note_type": "ticket", "note_title": "CR-5840", "fact": "Discarded by the client in December.",
@@ -160,8 +165,13 @@ def test_internal_api_requires_live_run_token(app, kbdb):
             assert bad.status_code == 422 and "not read" in bad.json()["detail"]
             assert "CR-5840" in c.post("/internal/kb/search", headers={"X-Run-Token": "tok-test"},
                                        json={"query": "CR-5840"}).json()["text"]
+            run.status = "done"
+            db.commit()
+            assert c.post("/internal/kb/search", headers={"X-Run-Token": "tok-test"},
+                          json={"query": "x"}).status_code == 403          # finished run: token is dead
         finally:
-            RUN_TOKENS.pop("tok-test", None)
+            run.status = "done"
+            db.commit()
 
 
 def test_admin_kb_endpoints_and_seed(client_for, env):

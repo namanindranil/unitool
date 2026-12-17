@@ -7,13 +7,12 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
-from sqlalchemy import select
 from starlette.middleware.sessions import SessionMiddleware
 
 from platform_api import knowledge as kb
 from platform_api import policy
 from platform_api.config import get_settings
-from platform_api.db import Run, RunEvent, SessionLocal, init_db, now
+from platform_api.db import SessionLocal, init_db
 from platform_api.observability import RequestContextMiddleware, configure_logging, request_id_var
 from platform_api.ratelimit import RateLimitMiddleware, make_limiter
 from platform_api.repos import load_repos
@@ -32,9 +31,10 @@ from platform_api.routers import (
     web,
 )
 from platform_api.security import Vault
+from platform_api.services.runs import DbRunQueue
 from platform_api.tools import load_tools
 from platform_api.web_security import CsrfMiddleware, SecurityHeadersMiddleware
-from platform_api.worker import Worker
+from platform_api.worker import WorkerPool
 
 S = get_settings()
 S.validate()
@@ -51,22 +51,18 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     policy.EVERYONE.update(t.id for t in app.state.skills.values() if t.everyone)
     app.state.repos = load_repos(S)
     app.state.vault = Vault(S.enc_key)
-    app.state.worker = Worker(S, app.state.skills, app.state.repos)
-    app.state.worker.start()
-    _recover_interrupted_runs()
+    app.state.queue = DbRunQueue(SessionLocal)
     with SessionLocal() as db:
         kb.ensure_index(db)
-    log.info("Unitool started", extra={"env": S.env, "tools": len(app.state.skills)})
+    pool = None
+    if S.workers_in_api:
+        pool = WorkerPool(S, app.state.skills, app.state.repos, app.state.vault, slots=S.workers,
+                          wake=app.state.queue.wake)
+        pool.start()
+    log.info("Unitool started", extra={"env": S.env, "tools": len(app.state.skills), "workers_in_api": bool(pool)})
     yield
-
-
-def _recover_interrupted_runs() -> None:
-    with SessionLocal() as db:
-        for run in db.scalars(select(Run).where(Run.status.in_(["queued", "running"]))):
-            run.status, run.error, run.finished_at = "failed", "the platform restarted during this run", now()
-            db.add(RunEvent(run_id=run.id, conversation_id=run.conversation_id, kind="status",
-                            payload={"status": "failed"}))
-        db.commit()
+    if pool is not None:
+        pool.stop(grace_s=10)
 
 
 app = FastAPI(title="Unitool", version="0.2.0", lifespan=lifespan,

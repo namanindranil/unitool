@@ -12,6 +12,7 @@ from platform_api.db import SessionLocal, User, now
 from platform_api.policy import Action, require
 from platform_api.repos import Repo
 from platform_api.security import Vault
+from platform_api.services.runs import RunQueue
 from platform_api.tools import Tool
 
 
@@ -39,8 +40,9 @@ def vault(request: Request) -> Vault:
     return request.app.state.vault
 
 
-def run_queue(request: Request):
-    return request.app.state.worker
+def run_queue(request: Request) -> RunQueue:
+    queue: RunQueue = request.app.state.queue
+    return queue
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:

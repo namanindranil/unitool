@@ -51,6 +51,8 @@ class Settings:
     redis_url: str = ""             # empty: in-process fallbacks (local pilot and tests only)
     session_hours: int = 12
     migrate_on_start: bool = True   # local and test; staging and production migrate as a deploy step
+    workers_in_api: bool = True     # run turns inside the API process (local); separate worker processes when off
+    worker_slots: int = 8           # concurrent turns per standalone worker process
 
     @property
     def google_enabled(self) -> bool:
@@ -75,6 +77,8 @@ class Settings:
             problems.append("LOG_FORMAT must be text or json")
         if not 1 <= self.session_hours <= 24:
             problems.append("SESSION_HOURS must be between 1 and 24")
+        if not 1 <= self.worker_slots <= 64:
+            problems.append("WORKER_SLOTS must be between 1 and 64")
         if self.is_deployed:
             if self.dev_login:
                 problems.append("DEV_LOGIN must be off outside local and test")
@@ -134,6 +138,8 @@ def get_settings() -> Settings:
         redis_url=os.environ.get("REDIS_URL", "").strip(),
         session_hours=int(os.environ.get("SESSION_HOURS", "12")),
         migrate_on_start=_bool("MIGRATE_ON_START", os.environ.get("ENV", "local") not in ("staging", "production")),
+        workers_in_api=_bool("WORKERS_IN_API", os.environ.get("ENV", "local") not in ("staging", "production")),
+        worker_slots=int(os.environ.get("WORKER_SLOTS", "8")),
     )
 
 

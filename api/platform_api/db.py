@@ -11,11 +11,13 @@ from sqlalchemy import (
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
     create_engine,
     event,
+    text,
 )
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
@@ -166,6 +168,18 @@ class Run(Base):
     tool_calls: Mapped[int] = mapped_column(Integer, default=0)
     guard_blocks: Mapped[int] = mapped_column(Integer, default=0)
     code_shas: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Queue and worker bookkeeping (migration 0003)
+    worker_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+    __table_args__ = (
+        Index("ix_runs_status_created", "status", "created_at"),
+        # At most one queued or running turn per chat, enforced by the database for every API and worker process.
+        Index("uq_runs_one_active_per_conversation", "conversation_id", unique=True,
+              sqlite_where=text("status IN ('queued', 'running')"),
+              postgresql_where=text("status IN ('queued', 'running')")),
+    )
 
 
 class RunEvent(Base):
@@ -316,7 +330,7 @@ def upgrade_schema() -> None:
 
 
 def _add_pilot_columns(conn) -> None:
-    from sqlalchemy import inspect, text
+    from sqlalchemy import inspect
     insp = inspect(conn)
     wanted = {"conversations": {"session_totals": "JSON"}, "jira_credentials": {"api_base": "VARCHAR(200)"}}
     for table, cols in wanted.items():
