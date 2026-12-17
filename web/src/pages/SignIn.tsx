@@ -54,3 +54,45 @@ export function SignIn() {
     </div>
   );
 }
+
+/** Emergency sign-in for super admins when Google sign-in is down. Not linked from anywhere: /break-glass. */
+export function BreakGlass() {
+  const [form, setForm] = useState({ username: "", password: "", code: "" });
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="center-page signin-page">
+      <main className="signin-card">
+        <div className="signin-brand">
+          <UnitoolLogo height={44} />
+          <div className="muted small">Emergency access</div>
+        </div>
+        <div>
+          <h1 className="h1">Break-glass sign-in</h1>
+          <p className="lead">Only for when Google sign-in is down. Every use is recorded and every super admin is told. The session lasts one hour.</p>
+        </div>
+        {error && <div className="note note-danger" role="alert">{error}</div>}
+        <form className="stack-12" onSubmit={async (e) => {
+          e.preventDefault(); setError(""); setBusy(true);
+          try { await api.post("/auth/break-glass", form); location.href = "/admin/users"; }
+          catch (x) { setError((x as Error).message); setForm({ ...form, code: "" }); }
+          finally { setBusy(false); }
+        }}>
+          <div className="field">
+            <label className="field-label" htmlFor="bg-user">Username</label>
+            <input id="bg-user" className="input" autoComplete="username" required value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="bg-pass">Password</label>
+            <input id="bg-pass" className="input" type="password" autoComplete="current-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
+          </div>
+          <div className="field">
+            <label className="field-label" htmlFor="bg-code">Code from the authenticator app</label>
+            <input id="bg-code" className="input" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9 ]{6,8}" required value={form.code} onChange={(e) => setForm({ ...form, code: e.target.value })} />
+          </div>
+          <button className="btn btn-primary" type="submit" disabled={busy}>{busy ? "Checking…" : "Sign in"}</button>
+        </form>
+      </main>
+    </div>
+  );
+}

@@ -391,3 +391,7 @@ button { font-family: inherit; }
   .kbg-hint { display: none; }
   .kbg-count { display: none; }
 }
+
+/* Phase 1: teams and roles */
+.lock-chip { margin-left: 8px; font-weight: 500; vertical-align: middle; }
+.right { text-align: right; }

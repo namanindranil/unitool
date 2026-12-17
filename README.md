@@ -351,6 +351,28 @@ The suite covers:
 - run isolation, usage and per-turn cost, the audit log (append-only on Postgres), the event stream
 - every guard rule, markdown to Jira conversion, the knowledge base save rules, search, export and imports
 
+## Teams and roles
+
+- **Teams:** everyone is in exactly one team and sees that team's tools, plus any tool granted to them personally,
+  plus the tools open to everyone. New people start in the system team **Unassigned**, which has only the open tools.
+- **Roles:**
+  - **Member:** uses their tools.
+  - **Team admin:** sees their own team. They can pull people from Unassigned into the team and send them back, and
+    they see the team's usage per person and per chat (never chat titles or text) and its pending access requests.
+  - **Super admin:** creates teams and chooses each team's tools, appoints team admins and super admins, decides
+    access requests, and manages tools, knowledge and the audit log.
+- **Super admin safeguards:**
+  - People in `SUPER_ADMIN_EMAILS` are pinned: the app cannot demote or disable them.
+  - Nobody changes their own role.
+  - Once there are two super admins, Unitool won't let you go below two.
+- **Break-glass sign-in** for Google outages lives at `/break-glass` and isn't linked anywhere. Manage accounts on the
+  server with `cd api && .venv/bin/python -m platform_api.break_glass create|reset-password|reset-code|unlock|list
+  --username <name>`.
+  - Sign-in needs a password plus a code from an authenticator app.
+  - Five failures lock the account for 15 minutes.
+  - Sessions last one hour.
+  - Every use is shown to all super admins.
+
 ## Containers
 
 Three images, all non-root with pinned base images and hash-locked dependencies:
