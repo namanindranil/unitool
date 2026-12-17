@@ -53,6 +53,7 @@ class Settings:
     migrate_on_start: bool = True   # local and test; staging and production migrate as a deploy step
     workers_in_api: bool = True     # run turns inside the API process (local); separate worker processes when off
     worker_slots: int = 8           # concurrent turns per standalone worker process
+    run_isolation: str = "none"     # none: host Claude config (local pilot); config: per-chat Claude config
 
     @property
     def google_enabled(self) -> bool:
@@ -79,6 +80,8 @@ class Settings:
             problems.append("SESSION_HOURS must be between 1 and 24")
         if not 1 <= self.worker_slots <= 64:
             problems.append("WORKER_SLOTS must be between 1 and 64")
+        if self.run_isolation not in ("none", "config"):
+            problems.append("RUN_ISOLATION must be none or config")
         if self.is_deployed:
             if self.dev_login:
                 problems.append("DEV_LOGIN must be off outside local and test")
@@ -90,6 +93,9 @@ class Settings:
                 problems.append("DATABASE_URL must point to Postgres outside local and test")
             if not self.redis_url:
                 problems.append("REDIS_URL is required outside local and test")
+            if self.run_isolation == "none":
+                problems.append("RUN_ISOLATION must not be none outside local and test (runs would see the host's "
+                                "Claude login and settings)")
             if not self.google_enabled:
                 problems.append("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required outside local and test")
         if problems:
@@ -140,6 +146,8 @@ def get_settings() -> Settings:
         migrate_on_start=_bool("MIGRATE_ON_START", os.environ.get("ENV", "local") not in ("staging", "production")),
         workers_in_api=_bool("WORKERS_IN_API", os.environ.get("ENV", "local") not in ("staging", "production")),
         worker_slots=int(os.environ.get("WORKER_SLOTS", "8")),
+        run_isolation=os.environ.get("RUN_ISOLATION", "config" if os.environ.get("ENV", "local") in ("staging", "production")
+                                     else "none").strip().lower(),
     )
 
 

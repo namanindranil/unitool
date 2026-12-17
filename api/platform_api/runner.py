@@ -188,7 +188,7 @@ def hooks(s: Settings) -> str:
 
 
 def command(skill: Skill, s: Settings, prompt: str, system_file: Path, mcp_file: Path, repo_paths: list[Path],
-            resume: str | None) -> list[str]:
+            resume: str | None, strict_mcp: bool = False) -> list[str]:
     allowed = ["Edit(./out/**)", "Write(./out/**)"] + list(skill.tools)
     if skill.atlassian_read:
         allowed += [ATL + t for t in ATL_READ]
@@ -210,22 +210,56 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path, mcp_file:
            "--add-dir", str(skill.skill_dir)]
     for p in repo_paths:
         cmd += ["--add-dir", str(p)]
+    if strict_mcp:
+        cmd.append("--strict-mcp-config")          # only this tool's servers: nothing from the host's Claude config
     if resume:
         cmd += ["--resume", resume]
     return cmd
 
 
-def env(s: Settings, skill: Skill) -> dict[str, str]:
+def explicit_credential() -> dict[str, str]:
+    """The Claude credential runs use when one is configured, instead of the host's interactive login."""
+    if os.environ.get("PLATFORM_ANTHROPIC_API_KEY"):
+        return {"ANTHROPIC_API_KEY": os.environ["PLATFORM_ANTHROPIC_API_KEY"]}
+    if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        return {"CLAUDE_CODE_OAUTH_TOKEN": os.environ["CLAUDE_CODE_OAUTH_TOKEN"]}
+    return {}
+
+
+@dataclass(frozen=True)
+class Isolation:
+    config_dir: Path | None         # per-chat Claude config folder, or None to use the host's
+    resume: str | None              # session to resume (None when it lives in a config the run cannot see)
+    notice: str = ""
+
+
+def isolation(s: Settings, workdir: Path, resume: str | None) -> Isolation:
+    """With RUN_ISOLATION=config every chat gets its own Claude config folder, so a run can never read the
+    operator's Claude login, settings, history or MCP servers. Sessions started before isolation was switched on
+    live in the host's config and cannot be resumed; those chats continue in a new session."""
+    if s.run_isolation == "none":
+        return Isolation(None, resume)
+    if not explicit_credential():
+        raise RunError("Runs are isolated (RUN_ISOLATION=config) but no Claude credential is configured. "
+                       "Set PLATFORM_ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN.")
+    config_dir = workdir / ".claude"
+    config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if resume and not any(config_dir.glob(f"projects/*/{resume}.jsonl")):
+        return Isolation(config_dir, None, "This chat continues in a fresh session: earlier turns were made before "
+                                           "runs were isolated, so the model does not see them.")
+    return Isolation(config_dir, resume)
+
+
+def env(s: Settings, skill: Skill, config_dir: Path | None = None) -> dict[str, str]:
     keep = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL", "SSL_CERT_FILE")
     e = {k: os.environ[k] for k in keep if k in os.environ}
     e.update({"PLATFORM_PY": s.python, "PLATFORM_CONVERT": str(PKG / "convert.py"),
               "PLATFORM_ATTACHMENTS": "1" if skill.attachments else "0", "MAX_MCP_OUTPUT_TOKENS": "25000"})
     # Auth, in order: org API key (production) > long-lived subscription token from
     # `claude setup-token` (pilot, unattended) > the interactive `claude auth login` session.
-    if os.environ.get("PLATFORM_ANTHROPIC_API_KEY"):
-        e["ANTHROPIC_API_KEY"] = os.environ["PLATFORM_ANTHROPIC_API_KEY"]
-    elif os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
-        e["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
+    e.update(explicit_credential())
+    if config_dir is not None:
+        e["CLAUDE_CONFIG_DIR"] = str(config_dir)
     return e
 
 
@@ -262,6 +296,9 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     if "kapture" in skill.mcp_servers and not kapture_login:
         emit("notice", {"text": "Kapture is not connected for you, so this run cannot read Kapture tickets. "
                                 "Connect it on the Connections page."})
+    iso = isolation(s, workdir, resume)
+    if iso.notice:
+        emit("notice", {"text": iso.notice})
     write_context(workdir, skill, repos, shas, s, s.python, known, kapture_connected=bool(kapture_login))
     private = s.data_dir / "private"
     private.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -278,8 +315,9 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     errlog = open(workdir / f"stderr-{stamp}.log", "w+")  # noqa: SIM115 - closed in the finally block below
     try:
         proc = subprocess.Popen(command(skill, s, prompt, system_file, mcp_file, list(map(Path, repo_paths.values())),
-                                        resume), cwd=workdir, env={**env(s, skill), "PLATFORM_RUN_TOKEN": run_token,
-                                                                   "PLATFORM_INTERNAL_URL": s.internal_url},
+                                        iso.resume, strict_mcp=iso.config_dir is not None), cwd=workdir,
+                                env={**env(s, skill, iso.config_dir), "PLATFORM_RUN_TOKEN": run_token,
+                                     "PLATFORM_INTERNAL_URL": s.internal_url},
                                 stdin=subprocess.DEVNULL,
                                 stdout=subprocess.PIPE, stderr=errlog, text=True, bufsize=1)
         timer = threading.Timer(s.run_timeout_s, proc.kill)

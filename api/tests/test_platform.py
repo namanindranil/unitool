@@ -339,3 +339,45 @@ def test_runner_env_auth_precedence(monkeypatch):
     monkeypatch.setenv("PLATFORM_ANTHROPIC_API_KEY", "key")
     e = runner.env(s, sk)
     assert e["ANTHROPIC_API_KEY"] == "key" and "CLAUDE_CODE_OAUTH_TOKEN" not in e     # org key wins
+
+
+def test_run_isolation_uses_a_per_chat_claude_config(monkeypatch, tmp_path):
+    """RUN_ISOLATION=config: own config folder, explicit credential only, only the tool's MCP servers."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import pytest
+
+    from platform_api import runner
+    from platform_api.config import get_settings
+    s = replace(get_settings(), run_isolation="config")
+    for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(runner.RunError, match="no Claude credential"):
+        runner.isolation(s, tmp_path, None)              # never fall back to the host's login
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    iso = runner.isolation(s, tmp_path, "old-session")
+    assert iso.config_dir == tmp_path / ".claude" and iso.config_dir.is_dir()
+    assert iso.resume is None and "fresh session" in iso.notice     # the old session lives in the host config
+    (iso.config_dir / "projects" / "x").mkdir(parents=True)
+    (iso.config_dir / "projects" / "x" / "sess-2.jsonl").write_text("{}")
+    assert runner.isolation(s, tmp_path, "sess-2").resume == "sess-2"
+    e = runner.env(s, SimpleNamespace(attachments=False), iso.config_dir)
+    assert e["CLAUDE_CONFIG_DIR"] == str(iso.config_dir) and e["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+    off = runner.isolation(get_settings(), tmp_path, "keep")         # pilot default: unchanged behaviour
+    assert off.config_dir is None and off.resume == "keep"
+
+
+def test_isolated_runs_load_only_the_tools_mcp_servers(app, env):
+    from dataclasses import replace
+
+    from platform_api import runner
+    from platform_api.config import get_settings
+    tool = app.state.skills["sonic"] if hasattr(app.state, "skills") else None
+    if tool is None:
+        from platform_api.tools import load_tools
+        tool = load_tools(get_settings())["sonic"]
+    s = replace(get_settings(), run_isolation="config")
+    cmd = runner.command(tool, s, "p", env / "sys.md", env / "mcp.json", [], None, strict_mcp=True)
+    assert "--strict-mcp-config" in cmd
+    assert "--strict-mcp-config" not in runner.command(tool, s, "p", env / "sys.md", env / "mcp.json", [], None)

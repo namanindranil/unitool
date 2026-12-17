@@ -64,6 +64,8 @@ def test_json_log_lines_carry_request_id_and_extras():
     ({"env": "production", "redis_url": ""}, "REDIS_URL is required"),
     ({"enc_key": "not-a-key"}, "ENC_KEY is not a valid Fernet key"),
     ({"env": "qa"}, "ENV must be one of"),
+    ({"run_isolation": "none"}, "RUN_ISOLATION must not be none"),
+    ({"run_isolation": "vm"}, "RUN_ISOLATION must be none or config"),
 ])
 def test_unsafe_settings_refuse_to_start(env, overrides, problem):
     from dataclasses import replace
@@ -71,7 +73,7 @@ def test_unsafe_settings_refuse_to_start(env, overrides, problem):
     from platform_api.config import ConfigError, get_settings
     safe = replace(get_settings(), env="production", dev_login=False, base_url="https://unitool.example",
                    secret_key="x" * 40, database_url="postgresql+psycopg://u@h/db", redis_url="redis://r:6379/0",
-                   google_client_id="id", google_client_secret="secret")
+                   google_client_id="id", google_client_secret="secret", run_isolation="config")
     safe.validate()
     with pytest.raises(ConfigError, match=problem):
         replace(safe, **overrides).validate()
