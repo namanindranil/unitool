@@ -125,7 +125,7 @@ jobs:
           docker build -f docker/runner.Dockerfile -t unitool-runner:dev .
           docker build -f docker/launcher.Dockerfile -t unitool-launcher:ci .
           docker build -f api/tests/docker/runner-test.Dockerfile -t unitool-runner:test .
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.12"
       - name: A turn runs inside the hardened run container
