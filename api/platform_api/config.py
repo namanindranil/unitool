@@ -53,7 +53,14 @@ class Settings:
     migrate_on_start: bool = True   # local and test; staging and production migrate as a deploy step
     workers_in_api: bool = True     # run turns inside the API process (local); separate worker processes when off
     worker_slots: int = 8           # concurrent turns per standalone worker process
-    run_isolation: str = "none"     # none: host Claude config (local pilot); config: per-chat Claude config
+    run_isolation: str = "none"     # none | config | container (see runner.isolation)
+    connectors_source: str = "host" # host: ~/.claude.json (pilot); builtin: programs baked into the images
+    runner_image: str = "unitool-runner:dev"
+    launcher: str = "docker"        # docker: this process runs docker itself (local); unix:///path: launcher service
+    launcher_token: str = ""        # shared secret for the launcher service
+    runner_network: str = "unitool-runs"
+    runner_internal_url: str = ""   # how a run container reaches this API (default: internal_url)
+    dev_login_private_networks: bool = False   # local Compose stack only: dev login from the Docker network
 
     @property
     def google_enabled(self) -> bool:
@@ -80,8 +87,16 @@ class Settings:
             problems.append("SESSION_HOURS must be between 1 and 24")
         if not 1 <= self.worker_slots <= 64:
             problems.append("WORKER_SLOTS must be between 1 and 64")
-        if self.run_isolation not in ("none", "config"):
-            problems.append("RUN_ISOLATION must be none or config")
+        if self.run_isolation not in ("none", "config", "container"):
+            problems.append("RUN_ISOLATION must be none, config or container")
+        if self.connectors_source not in ("host", "builtin"):
+            problems.append("CONNECTORS_SOURCE must be host or builtin")
+        if self.launcher != "docker" and not self.launcher.startswith("unix://"):
+            problems.append("LAUNCHER must be docker or unix:///path/to/launcher.sock")
+        if self.launcher.startswith("unix://") and len(self.launcher_token) < 32:
+            problems.append("LAUNCHER_TOKEN of at least 32 characters is required with a launcher service")
+        if self.dev_login_private_networks and self.env != "local":
+            problems.append("DEV_LOGIN_PRIVATE_NETWORKS is only for ENV=local")
         if self.is_deployed:
             if self.dev_login:
                 problems.append("DEV_LOGIN must be off outside local and test")
@@ -148,6 +163,14 @@ def get_settings() -> Settings:
         worker_slots=int(os.environ.get("WORKER_SLOTS", "8")),
         run_isolation=os.environ.get("RUN_ISOLATION", "config" if os.environ.get("ENV", "local") in ("staging", "production")
                                      else "none").strip().lower(),
+        connectors_source=os.environ.get("CONNECTORS_SOURCE", "builtin" if os.environ.get("ENV", "local") in
+                                         ("staging", "production") else "host").strip().lower(),
+        runner_image=os.environ.get("RUNNER_IMAGE", "unitool-runner:dev"),
+        launcher=os.environ.get("LAUNCHER", "docker").strip(),
+        launcher_token=os.environ.get("LAUNCHER_TOKEN", ""),
+        runner_network=os.environ.get("RUNNER_NETWORK", "unitool-runs"),
+        runner_internal_url=os.environ.get("RUNNER_INTERNAL_URL", "").rstrip("/"),
+        dev_login_private_networks=_bool("DEV_LOGIN_PRIVATE_NETWORKS"),
     )
 
 

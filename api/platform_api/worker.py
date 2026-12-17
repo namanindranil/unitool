@@ -27,6 +27,7 @@ from platform_api import knowledge
 from platform_api.config import Settings
 from platform_api.db import (
     Conversation,
+    JiraCredential,
     KaptureCredential,
     Message,
     Proposal,
@@ -120,12 +121,17 @@ class RunExecutor:
         workdir = self.s.data_dir / "conversations" / conv.id
         kcred = db.get(KaptureCredential, user.id) if "kapture" in tool.mcp_servers else None
         kapture_login = (kcred.username, self.vault.open(kcred.password_enc)) if kcred else None
+        # Isolated runs read Jira and Confluence with the user's own Jira token (the claude.ai connector is not
+        # available to them). Decrypted only for runs that need it.
+        jcred = db.get(JiraCredential, user.id) if tool.atlassian_read and self.s.run_isolation != "none" else None
+        jira_login = (jcred.email, self.vault.open(jcred.token_enc), jcred.api_base or "") if jcred else None
         try:
             known = knowledge.prefetch(db, f"{conv.title}\n{prompt_msg.content}")
             res, shas, files = run_turn(s=self.s, skill=tool, repos=self.repos, workdir=workdir,
                                         prompt=prompt_msg.content, user_name=user.name, user_email=user.email,
                                         resume=conv.claude_session_id, emit=emit, known=known,
-                                        run_token=claimed.token, kapture_login=kapture_login)
+                                        run_token=claimed.token, kapture_login=kapture_login,
+                                        jira_login=jira_login, run_id=run.id)
             delta, totals = turn_usage(conv.session_totals or {}, res)
             run.duration_ms = res.duration_ms
             run.cost_usd, run.input_tokens, run.output_tokens = delta["cost"], delta["input"], delta["output"]

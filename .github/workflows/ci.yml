@@ -104,6 +104,37 @@ jobs:
       - run: npm run build
       - run: npm audit --audit-level=high
 
+  images:
+    name: Images (build, turn in a real container)
+    runs-on: ubuntu-24.04
+    steps:
+      # actions/checkout creates a SHA-1 repository and cannot fetch from this SHA-256 one, so check out by hand.
+      - name: Check out (SHA-256 repository)
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+      - name: Build app, runner and launcher images
+        run: |
+          docker build -f docker/app.Dockerfile -t unitool-app:ci .
+          docker build -f docker/runner.Dockerfile -t unitool-runner:dev .
+          docker build -f docker/launcher.Dockerfile -t unitool-launcher:ci .
+          docker build -f api/tests/docker/runner-test.Dockerfile -t unitool-runner:test .
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: A turn runs inside the hardened run container
+        working-directory: api
+        run: |
+          pip install --require-hashes -r requirements.txt
+          pip install --require-hashes -r requirements-dev.txt
+          RUN_DOCKER_TESTS=1 pytest tests/test_launcher.py -k real_hardened -p no:cacheprovider
+
   secrets:
     name: Secret scan
     runs-on: ubuntu-24.04

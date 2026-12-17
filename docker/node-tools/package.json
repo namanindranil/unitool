@@ -1,0 +1,10 @@
+{
+  "name": "unitool-node-tools",
+  "private": true,
+  "description": "Node programs baked into the Unitool images: Claude Code and the approved connectors. Exact versions; npm ci installs from package-lock.json.",
+  "dependencies": {
+    "@anthropic-ai/claude-code": "2.1.332",
+    "kapture-crm-mcp-server": "1.0.0",
+    "unitrail-mcp-server": "1.2.0"
+  }
+}

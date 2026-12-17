@@ -1,0 +1,4 @@
+# Python packages for the launcher service image. Regenerate:
+#   uv pip compile requirements-launcher.in --universal --python-version 3.10 --generate-hashes -o requirements-launcher.txt
+fastapi>=0.115,<1
+uvicorn>=0.30,<1

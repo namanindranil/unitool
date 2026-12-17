@@ -65,7 +65,10 @@ def test_json_log_lines_carry_request_id_and_extras():
     ({"enc_key": "not-a-key"}, "ENC_KEY is not a valid Fernet key"),
     ({"env": "qa"}, "ENV must be one of"),
     ({"run_isolation": "none"}, "RUN_ISOLATION must not be none"),
-    ({"run_isolation": "vm"}, "RUN_ISOLATION must be none or config"),
+    ({"run_isolation": "vm"}, "RUN_ISOLATION must be none, config or container"),
+    ({"connectors_source": "cloud"}, "CONNECTORS_SOURCE must be host or builtin"),
+    ({"launcher": "unix:///run/l.sock", "launcher_token": "short"}, "LAUNCHER_TOKEN of at least 32"),
+    ({"launcher": "tcp://x"}, "LAUNCHER must be docker or unix"),
 ])
 def test_unsafe_settings_refuse_to_start(env, overrides, problem):
     from dataclasses import replace

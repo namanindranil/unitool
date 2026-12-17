@@ -6,37 +6,14 @@ import asyncio
 import contextlib
 import json
 import os
-from pathlib import Path
-
-HOST_CRED_KEYS = ("KAPTURE_USERNAME", "KAPTURE_PASSWORD")
 
 
-def server_entry() -> dict | None:
-    """The kapture MCP server as registered in ~/.claude.json (command, args, env), or None."""
-    claude_json = Path.home() / ".claude.json"
-    if not claude_json.exists():
-        return None
-    entry = json.loads(claude_json.read_text()).get("mcpServers", {}).get("kapture")
-    return dict(entry) if entry else None
-
-
-def base_url() -> str:
-    entry = server_entry() or {}
-    return os.environ.get("KAPTURE_BASE_URL") or (entry.get("env") or {}).get("KAPTURE_BASE_URL", "")
-
-
-def server_config_for(username: str, password: str) -> dict:
-    """MCP server config that logs in as this user (host credentials stripped)."""
-    entry = server_entry()
-    if not entry:
-        raise RuntimeError("the kapture MCP server is not registered in ~/.claude.json")
-    env = {k: v for k, v in (entry.get("env") or {}).items() if k not in HOST_CRED_KEYS}
-    env.update({"KAPTURE_USERNAME": username, "KAPTURE_PASSWORD": password})
-    if base_url():
-        env["KAPTURE_BASE_URL"] = base_url()
-    cfg = {k: entry[k] for k in ("type", "command", "args") if k in entry}
-    cfg["env"] = env
-    return cfg
+def server_config_for(username: str, password: str, source: str | None = None) -> dict:
+    """MCP server config that logs in as this user. Host credentials are never used."""
+    from platform_api.config import get_settings
+    from platform_api.connectors import server_config
+    return server_config("kapture", source or get_settings().connectors_source,
+                         {"KAPTURE_USERNAME": username, "KAPTURE_PASSWORD": password})
 
 
 async def _status(username: str, password: str) -> dict:
