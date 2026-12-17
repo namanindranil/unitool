@@ -159,7 +159,7 @@ function ToolCard({ tool, me, models, reload }: { tool: ManagedTool; me: Me; mod
         {me.isAdmin && (
           <label className="check"><input type="checkbox" checked={tool.everyone} disabled={busy}
                                           onChange={(e) => patch({ everyone: e.target.checked }, e.target.checked ? "Open to everyone." : "No longer open to everyone.")} />
-            Everyone at Unicommerce (super admins only)</label>
+            Everyone at Unicommerce</label>
         )}
         <label className="check"><input type="checkbox" checked={!!ownTeam} disabled={busy}
                                         onChange={(e) => act(() => api.put(`/api/tools/${tool.id}/grants/teams/${tool.ownerTeamId}`, { on: e.target.checked }), "Saved.")} />

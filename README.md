@@ -10,7 +10,7 @@ A **tool** is one or more **skills** (playbooks) plus the **MCP servers** and co
 | **On-call debug** | debug-oncall, production-server-debug | Debugs a production issue from a Kapture ticket and drafts the reply or a Jira bug | Kapture, Unitrail logs, MySQL replicas, Uniware code |
 | **Info Lookup** (QnA), open to everyone | qna | Answers questions about Uniware features, processes, APIs, past tickets and decisions, with sources; read only | Knowledge base (incl. the Support Portal and API docs), Confluence, Jira |
 
-**Recommended models**, which admins can change under **Admin → Tools and models**:
+**Recommended models**, which admins can change under **Admin → Tools**:
 
 | Tool | Recommended | Why |
 |---|---|---|
@@ -59,7 +59,7 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 
 **Admin**
 - **Users and access:** a role-by-tool grid and pending access requests.
-- **Tools and models:** pick each tool's Claude model from a dropdown (with prices and a recommended tag), and see who changed what and when.
+- **Tools:** each tool's Claude model (with prices and a recommended tag), Claude access, caps, who can use it and sharing, with a history of who changed what and when.
 - **Usage and cost:** per person, per tool and per day, including tokens, cost, the tools each person used and approved writes.
 - **Knowledge:** an interactive graph with Obsidian, GraphML and JSON export. **Open full view** opens `/admin/knowledge/graph` in a new tab: a full-screen canvas graph with zoom buttons (`+`, `-`, `0` to fit), node names that appear as you zoom in, a search box over titles and note contents (`/` to focus), a read-only note panel with **Export this note** (markdown), and type filters (Support articles and API docs are off by default). The selected note is kept in the URL (`?node=<id>`), so a view can be bookmarked or shared with another admin.
 - **Audit log:** every run, draft, post, guard block and access change.
@@ -263,7 +263,7 @@ skills:                                       # one or more, appended to the sys
     path: ${PLAYBOOKS_DIR}/my-helper-skill
 files_dir: ${PLAYBOOKS_DIR}                   # optional; folder the agent may read (default: the skills' common folder)
 everyone: false                               # true = every signed-in user gets this tool
-recommended_model: claude-sonnet-5-5          # shown as (recommended) in Admin → Tools and models
+recommended_model: claude-sonnet-5-5          # shown as (recommended) in Admin → Tools
 knowledge: readwrite                          # or read: search the knowledge base but never save
 repos: [uniware]                              # shared code clones from repos.yaml
 mcp_servers: [mysql-agent]                    # names in ~/.claude.json (kapture uses each user's own login)
