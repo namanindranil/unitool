@@ -268,10 +268,6 @@ def _is_sqlite(db: Session) -> bool:
     return db.get_bind().dialect.name == "sqlite"
 
 
-def _index_table(db: Session) -> str:
-    return "kb_fts" if _is_sqlite(db) else "kb_search"
-
-
 def ensure_index(db: Session) -> None:
     """Create the SQLite FTS table if needed, and rebuild the index when it is empty but notes exist (for example
     right after copying a database to Postgres)."""
@@ -279,7 +275,8 @@ def ensure_index(db: Session) -> None:
         db.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(slug UNINDEXED, title, content, "
                         "tokenize='unicode61 tokenchars ''_-''')"))
         db.commit()
-    indexed = db.execute(text(f"SELECT count(*) FROM {_index_table(db)}")).scalar() or 0  # noqa: S608 - fixed name
+    count_sql = "SELECT count(*) FROM kb_fts" if _is_sqlite(db) else "SELECT count(*) FROM kb_search"
+    indexed = db.execute(text(count_sql)).scalar() or 0
     if not indexed and db.scalar(select(func.count()).select_from(KbNote)):
         reindex_all(db)
 
@@ -305,14 +302,15 @@ def index_note(db: Session, note: KbNote) -> None:
                         "ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content"), params)
 
 
-# Postgres rank weights for D, C, B, A: the title (A) counts five times the body (B), as bm25(0, 5, 1) does on SQLite.
-_PG_WEIGHTS = "'{0.1, 0.2, 0.2, 1.0}'::float4[]"
-
-
-def _pg_any_word(words: list[str]) -> tuple[str, dict[str, str]]:
-    """A tsquery matching any of the words, built only from bound parameters."""
-    parts = [f"plainto_tsquery('simple', :w{i})" for i in range(len(words))]
-    return "(" + " || ".join(parts) + ")", {f"w{i}": w for i, w in enumerate(words)}
+# Postgres queries are fixed text with bound parameters only. Rank weights are for D, C, B, A: the title (A) counts
+# five times the body (B), as bm25(0, 5, 1) does on SQLite.
+# Any word matches: websearch_to_tsquery reads "a or b or c" and never fails on odd input.
+_PG_SEARCH = ("SELECT slug FROM kb_search, websearch_to_tsquery('simple', :q) AS q WHERE tsv @@ q "
+              "ORDER BY ts_rank('{0.1, 0.2, 0.2, 1.0}'::float4[], tsv, q) DESC LIMIT :n")
+# Every word as a prefix, all required, with a highlighted snippet.
+_PG_ADMIN_SEARCH = ("SELECT slug, ts_headline('simple', content, q, :opts) FROM kb_search, "
+                    "to_tsquery('simple', :p) AS q WHERE tsv @@ q "
+                    "ORDER BY ts_rank('{0.1, 0.2, 0.2, 1.0}'::float4[], tsv, q) DESC LIMIT :n")
 
 
 def search(db: Session, query: str, limit: int = 5, types: list[str] | None = None) -> list[KbNote]:
@@ -327,10 +325,7 @@ def search(db: Session, query: str, limit: int = 5, types: list[str] | None = No
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
         out = [notes[s] for s in slugs if s in notes]
     else:
-        tsq, params = _pg_any_word(words)
-        rows = db.execute(text(f"WITH q AS (SELECT {tsq} AS q) SELECT slug FROM kb_search, q "  # noqa: S608 - placeholders only
-                               f"WHERE tsv @@ q.q ORDER BY ts_rank({_PG_WEIGHTS}, tsv, q.q) DESC LIMIT :n"),
-                          {**params, "n": limit * 3}).all()
+        rows = db.execute(text(_PG_SEARCH), {"q": " or ".join(words), "n": limit * 3}).all()
         slugs = [r[0] for r in rows]
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
         out = [notes[s] for s in slugs if s in notes]
@@ -506,10 +501,7 @@ def admin_search(db: Session, query: str, limit: int = 20) -> list[dict]:
                 # Every word as a prefix, all required. Words are [A-Za-z0-9_]+ only, so to_tsquery cannot choke.
                 prefix = " & ".join(w.lower() + ":*" for w in words)
                 opts = f"StartSel={HL_START}, StopSel={HL_END}, MaxWords=14, MinWords=4, MaxFragments=1"
-                rows = db.execute(text(f"SELECT slug, ts_headline('simple', content, q, :opts) FROM kb_search, "  # noqa: S608
-                                       f"to_tsquery('simple', :p) AS q WHERE tsv @@ q "
-                                       f"ORDER BY ts_rank({_PG_WEIGHTS}, tsv, q) DESC LIMIT :n"),
-                                  {"opts": opts, "p": prefix, "n": limit * 3}).all()
+                rows = db.execute(text(_PG_ADMIN_SEARCH), {"opts": opts, "p": prefix, "n": limit * 3}).all()
         except Exception:  # noqa: BLE001 - an odd query the index cannot parse: title matches are enough
             db.rollback()
             rows = []
