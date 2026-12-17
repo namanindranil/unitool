@@ -94,7 +94,7 @@ jobs:
           auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_REF"
           git checkout -q FETCH_HEAD
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
