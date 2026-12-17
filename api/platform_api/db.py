@@ -270,7 +270,7 @@ class SchemaOutOfDate(RuntimeError):
     """The database schema does not match this version of the code."""
 
 
-def init_db(url: str, migrate: bool = True) -> None:
+def init_db(url: str, migrate: bool = True, pool_size: int = 20, max_overflow: int = 10) -> None:
     """Connect, then bring the schema up to date (local and test) or check it is (staging and production, where
     migrations run as a separate deploy step so several containers never race to migrate)."""
     global _engine
@@ -286,7 +286,10 @@ def init_db(url: str, migrate: bool = True) -> None:
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
     else:
-        _engine = create_engine(url, pool_size=10, max_overflow=20, pool_pre_ping=True, pool_recycle=1800)
+        # Size the pool to the process's concurrency (API request threads, or worker slots plus their heartbeats).
+        # Across all processes the total must stay below Postgres max_connections, or go through RDS Proxy.
+        _engine = create_engine(url, pool_size=pool_size, max_overflow=max_overflow, pool_timeout=10,
+                                pool_pre_ping=True, pool_recycle=1800)
     SessionLocal.configure(bind=_engine)
     if migrate:
         upgrade_schema()

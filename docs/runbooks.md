@@ -1,0 +1,108 @@
+# Unitool runbooks
+
+What to do when something goes wrong in staging or production. Each runbook starts with how you notice it, then the
+checks, then the fix. Every log line carries a request ID (`X-Request-ID` on responses, `run-<id>` for turns), so
+search the logs for the ID a user quotes first.
+
+Useful signals (from `GET /metrics` with the `METRICS_TOKEN` bearer token):
+
+| Metric | Meaning |
+|---|---|
+| `unitool_runs{state="queued"}` | Turns waiting for a worker slot |
+| `unitool_runs{state="running"}` | Turns being run now |
+| `unitool_queue_oldest_seconds` | Age of the oldest waiting turn |
+| `unitool_runs_finished_15m{tool,status}` | Turns finished in the last 15 minutes, by tool and outcome |
+| `unitool_cost_usd_15m{tool}` | Estimated spend in the last 15 minutes |
+| `unitool_http_requests_total{route,status}` | Requests by route template and status |
+| `unitool_database_up` | 1 if the API can reach Postgres |
+
+---
+
+## 1. Turns are queueing (users wait before anything happens)
+
+**Notice:** `unitool_queue_oldest_seconds` above 120, or users report "nothing happens after I send".
+
+1. Are workers running? `docker ps` on each worker host; worker logs show `worker pool started` and, per turn,
+   `run container started` in the launcher log.
+2. Are slots full? Compare `unitool_runs{state="running"}` with the total slots (worker processes x `WORKER_SLOTS`).
+3. Is one user holding slots? Each user can run two turns at once; check the admin usage page for a user with many
+   queued turns.
+4. Is the launcher refusing runs? Launcher logs show `refused a run: …` with the reason.
+
+**Fix:** start more worker processes or hosts (same image, `python -m platform_api.worker_main`), or raise
+`WORKER_SLOTS` if the hosts have memory to spare (about 300–600 MB per running turn). If the launcher refuses
+runs, fix the cause it logs (usually a wrong `RUNNER_IMAGE` or `LAUNCHER_ALLOWED_ROOTS`).
+
+## 2. A worker host was lost
+
+**Notice:** turns fail with "The worker running this turn stopped" about two minutes after the host went away.
+
+Nothing to do for the turns themselves: other workers' reapers fail them after 2 minutes without a heartbeat, and
+queued turns are picked up by the remaining workers. Replace the host, then check `unitool_runs` returns to normal.
+Users re-send their message.
+
+## 3. Database failover or outage
+
+**Notice:** `unitool_database_up` 0, `/readyz` returns 503, the load balancer takes API containers out of service.
+
+1. RDS Multi-AZ fails over by itself in one to two minutes; connections are re-established (`pool_pre_ping`).
+2. Turns that were running keep going, but their events cannot be written; the worker records the failure when the
+   database returns. Users re-send.
+3. If the database does not come back: restore from the latest automated backup (point in time) into a new instance,
+   point `DATABASE_URL` at it, run `alembic upgrade head`, restart API and workers.
+
+## 4. A Claude key is revoked, exhausted or rate-limited
+
+**Notice:** turns fail with authentication or rate-limit errors from Claude; `unitool_runs_finished_15m{status="failed"}`
+rises for one tool or all tools.
+
+1. Authentication errors: the key or token was revoked or expired. Replace it (Secrets Manager for the org key,
+   `CLAUDE_CODE_OAUTH_TOKEN` for the pilot) and restart the workers.
+2. Rate limits: the Console workspace hit its tokens-per-minute limit, or its spend limit. Check the Anthropic
+   Console; raise the limit or the usage tier, or spread heavy tools across team workspaces.
+
+## 5. Google sign-in is down
+
+**Notice:** sign-in fails for everyone; Google's status page shows an incident.
+
+Signed-in users keep working until their session ends (`SESSION_HOURS`). Until the break-glass account exists
+(phase 1), there is no other way in; wait for Google. Do not turn on `DEV_LOGIN`: settings refuse it outside local.
+
+## 6. A credential may have leaked
+
+**Notice:** a key, token or password shows up in a log, a chat, a ticket or a repository.
+
+1. Revoke it at the source first (Anthropic Console, Atlassian, Kapture, AWS).
+2. Platform secrets (`SECRET_KEY`, `LAUNCHER_TOKEN`, `METRICS_TOKEN`): replace in Secrets Manager and restart.
+   Replacing `SECRET_KEY` signs everyone out.
+3. Stored-credential keys: create a new KMS key (or add a new local key first in `ENC_KEYS`), restart, then run
+   `python -m platform_api.rotate_keys` and confirm it reports nothing left to re-seal.
+4. A user's own Jira or Kapture credential: ask them to revoke it and reconnect on the Connections page.
+5. Record what happened in the incident log; the audit log shows who used what and when.
+
+## 7. A connector misbehaves
+
+**Notice:** one tool's turns fail or return wrong data; the step list in the chat shows the connector failing.
+
+1. Check the connector's own service (Unitrail, Kapture, Jira) is up.
+2. If a new connector version is at fault, roll back `docker/node-tools/package.json` to the previous version,
+   rebuild the images and redeploy.
+3. To stop a connector at once, remove it from the tool's manifest (`tools/<id>.yaml`) and redeploy; the tool keeps
+   working without it.
+
+## 8. The launcher is down
+
+**Notice:** every turn fails at start; worker logs show it cannot reach `/run/unitool/launcher.sock`.
+
+1. `docker ps` for the launcher container; restart it. It needs the Docker socket and the shared data folder.
+2. If the socket exists but workers are refused with 401, `LAUNCHER_TOKEN` differs between workers and launcher.
+3. Leftover run containers from a crash: `docker ps --filter label=unitool.run` and remove them.
+
+## 9. Deploying and rolling back
+
+1. CI must be green on `main`. Build and push the three images with the commit as the tag.
+2. Run `alembic upgrade head` with the new app image (migrations are always backward compatible with the previous
+   release).
+3. Roll the API containers one at a time (the load balancer drains each), then the workers (SIGTERM lets running
+   turns finish for `WORKER_GRACE_S`).
+4. Roll back by redeploying the previous image tags. Do not downgrade the database unless a release note says so.

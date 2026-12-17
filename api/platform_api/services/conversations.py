@@ -14,6 +14,7 @@ from platform_api.db import Conversation, Message, Proposal, Run, RunEvent, User
 from platform_api.policy import Action, require
 from platform_api.presenters import iso, proposal_out
 from platform_api.runner import title_from
+from platform_api.services import runs as run_queue
 from platform_api.services.runs import RunQueue
 from platform_api.tools import Tool
 
@@ -38,7 +39,7 @@ BUSY = "A reply is still being written in this chat"
 
 
 def start_turn(db: Session, queue: RunQueue, user: User, conv: Conversation, text: str) -> Run:
-    if queue.is_busy(conv.id):
+    if run_queue.is_busy(db, conv.id):   # same connection as the request: never hold one and wait for another
         raise HTTPException(409, BUSY)
     run = Run(conversation_id=conv.id, user_id=user.id, skill_id=conv.skill_id)
     db.add(run)
@@ -91,7 +92,7 @@ def detail(db: Session, queue: RunQueue, conv: Conversation) -> dict[str, Any]:
         by_run.setdefault(e.run_id, []).append({"id": e.id, "kind": e.kind, **e.payload})
     last_event = db.scalar(select(func.max(RunEvent.id)).where(RunEvent.conversation_id == cid)) or 0
     return {
-        "id": conv.id, "skillId": conv.skill_id, "title": conv.title, "busy": queue.is_busy(cid),
+        "id": conv.id, "skillId": conv.skill_id, "title": conv.title, "busy": run_queue.is_busy(db, cid),
         "lastEventId": last_event,
         "messages": [{"id": m.id, "role": m.role, "content": m.content, "runId": m.run_id, "at": iso(m.created_at)}
                      for m in messages],

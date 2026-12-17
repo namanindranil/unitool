@@ -47,6 +47,9 @@ class DbRunQueue:
         return True
 
     def is_busy(self, conversation_id: str) -> bool:
+        """For callers without a database session of their own (the event stream). Code that already holds a
+        session must call runs.is_busy(db, ...) instead, so a request never holds one connection while waiting for
+        another (which starves the pool under load)."""
         with self._sessions() as db:
             return is_busy(db, conversation_id)
 

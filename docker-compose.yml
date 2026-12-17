@@ -37,6 +37,81 @@ services:
       retries: 10
     restart: unless-stopped
 
+  # ---- The whole platform as it runs in staging: docker compose --profile stack up -d --build ----
+  # API on http://localhost:8080, separate worker, launcher, and one container per turn.
+  # Needs in .env: SECRET_KEY, ENC_KEY, LAUNCHER_TOKEN (32+ characters), and CLAUDE_CODE_OAUTH_TOKEN or
+  # PLATFORM_ANTHROPIC_API_KEY. Data lives in UNITOOL_DATA, mounted at the same path in every container so the
+  # launcher's mount paths mean the same thing to Docker.
+  api:
+    profiles: [stack]
+    build: {context: ., dockerfile: docker/app.Dockerfile}
+    image: unitool-app:dev
+    env_file: .env
+    environment: &app-env
+      ENV: local
+      DATA_DIR: ${UNITOOL_DATA:-/tmp/unitool-stack-data}
+      DATABASE_URL: postgresql+psycopg://unitool:unitool@postgres:5432/unitool_stack
+      REDIS_URL: redis://redis:6379/2
+      BASE_URL: http://localhost:8080
+      INTERNAL_URL: http://api:8000
+      WORKERS_IN_API: "0"
+      CONNECTORS_SOURCE: builtin
+      RUN_ISOLATION: container
+      DEV_LOGIN_PRIVATE_NETWORKS: "1"
+      PLAYBOOKS_DIR: /app/playbooks
+      TOOLS_DIR: /app/tools
+      REPOS_FILE: /app/repos.yaml
+    ports: ["127.0.0.1:8080:8000"]
+    volumes:
+      - ${UNITOOL_DATA:-/tmp/unitool-stack-data}:${UNITOOL_DATA:-/tmp/unitool-stack-data}
+    depends_on:
+      postgres: {condition: service_healthy}
+      redis: {condition: service_healthy}
+    networks: [default, runs]
+
+  worker:
+    profiles: [stack]
+    image: unitool-app:dev
+    command: ["python", "-m", "platform_api.worker_main"]
+    env_file: .env
+    environment:
+      <<: *app-env
+      MIGRATE_ON_START: "0"              # the API migrates; workers wait for it
+      LAUNCHER: unix:///run/unitool/launcher.sock
+      LAUNCHER_TOKEN: ${LAUNCHER_TOKEN:-}
+      RUNNER_IMAGE: ${RUNNER_IMAGE:-unitool-runner:dev}
+      RUNNER_INTERNAL_URL: http://api:8000
+    volumes:
+      - ${UNITOOL_DATA:-/tmp/unitool-stack-data}:${UNITOOL_DATA:-/tmp/unitool-stack-data}
+      - launcher-socket:/run/unitool
+    healthcheck: {disable: true}
+    depends_on:
+      api: {condition: service_healthy}
+      launcher: {condition: service_started}
+
+  launcher:
+    profiles: [stack]
+    build: {context: ., dockerfile: docker/launcher.Dockerfile}
+    image: unitool-launcher:dev
+    environment:
+      LAUNCHER_TOKEN: ${LAUNCHER_TOKEN:-}
+      LAUNCHER_SOCKET: /run/unitool/launcher.sock
+      LAUNCHER_SOCKET_GID: "10001"       # the app image's unitool group
+      LAUNCHER_ALLOWED_ROOTS: ${UNITOOL_DATA:-/tmp/unitool-stack-data}/conversations:${UNITOOL_DATA:-/tmp/unitool-stack-data}/run-config:${UNITOOL_DATA:-/tmp/unitool-stack-data}/repos
+      RUNNER_IMAGE: ${RUNNER_IMAGE:-unitool-runner:dev}
+      RUNNER_NETWORK: unitool-runs
+      RUNNER_USER: "10001:10001"
+      LOG_FORMAT: text
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - launcher-socket:/run/unitool
+      - ${UNITOOL_DATA:-/tmp/unitool-stack-data}:${UNITOOL_DATA:-/tmp/unitool-stack-data}:ro
+
+networks:
+  runs:
+    name: unitool-runs
+
 volumes:
   pgdata:
   redisdata:
+  launcher-socket:

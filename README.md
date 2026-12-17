@@ -351,11 +351,59 @@ The suite covers:
 - run isolation, usage and per-turn cost, the audit log (append-only on Postgres), the event stream
 - every guard rule, markdown to Jira conversion, the knowledge base save rules, search, export and imports
 
+## Containers
+
+Three images, all non-root with pinned base images and hash-locked dependencies:
+
+| Image | Dockerfile | Runs |
+|---|---|---|
+| `unitool-app` | `docker/app.Dockerfile` | The API (default command) and workers (`python -m platform_api.worker_main`) |
+| `unitool-runner` | `docker/runner.Dockerfile` | One container per turn: Claude Code, Node, the packaged connectors and the guard. Nothing else |
+| `unitool-launcher` | `docker/launcher.Dockerfile` | The launcher service, the only component with the Docker socket |
+
+With `RUN_ISOLATION=container` every turn runs in its own run container, which:
+- has a read-only root filesystem, no Linux capabilities and no privilege escalation;
+- has CPU, memory and process limits and its own network;
+- runs as a non-root user;
+- mounts only the chat folder, a per-run config folder (read-only, deleted after the turn) and a copy of the tool's
+  skill files.
+
+Workers ask the launcher service to start each run over a Unix socket. The launcher checks the request against a fixed
+policy before starting anything: only the runner image, mounts inside the data folder only, and allowed environment
+variables only.
+
+Jira and Confluence reads in containers go through Unitool's own read-only server (`atlassian_mcp.py`, HTTP GET only),
+using each user's own Jira token. Tools whose connectors aren't packaged yet (mysql-agent, used by CR solutioning and
+On-call debug) run with config isolation instead.
+
+Run the whole platform the way staging will:
+
+```bash
+docker build -f docker/runner.Dockerfile -t unitool-runner:dev .
+docker compose --profile stack up -d --build      # API on http://localhost:8080
+```
+
+`.env` needs `LAUNCHER_TOKEN` (32+ characters) and `CLAUDE_CODE_OAUTH_TOKEN` or `PLATFORM_ANTHROPIC_API_KEY`.
+
+To test without calling Claude, build the test runner and point the stack at it:
+
+```bash
+docker build -f api/tests/docker/runner-test.Dockerfile -t unitool-runner:test .
+RUNNER_IMAGE=unitool-runner:test docker compose --profile stack up -d
+```
+
+Load test: `cd api && .venv/bin/python scripts/loadtest.py --base-url http://localhost:8080 --users 100`.
+
 ## Operations
 
 - **Logs:** one line per request with its request ID (also returned as `X-Request-ID`); unhandled errors are logged
   once with the traceback and shown to the user only as that ID. JSON in staging and production.
 - **Health:** `GET /healthz` (process up) and `GET /readyz` (database and Redis reachable).
+- **Metrics:** `GET /metrics` (Prometheus) with `Authorization: Bearer <METRICS_TOKEN>`. Covers requests by route,
+  queue depth and age, running turns, and turns and estimated cost per tool.
+- **Stored credentials:** AES-256-GCM. AWS KMS envelopes (`KMS_KEY_ID`) in staging and production; a local keyring
+  (`ENC_KEY`, `ENC_KEYS`) otherwise. After changing keys, run `cd api && .venv/bin/python -m platform_api.rotate_keys`.
+- **Runbooks:** [docs/runbooks.md](docs/runbooks.md).
 - **Migrations:** `cd api && .venv/bin/alembic upgrade head`. New migration: change the models, then
   `.venv/bin/alembic revision --autogenerate -m "…"` and review the file.
 - **Workers:** turns are rows in the `runs` table. Workers claim them atomically, send a heartbeat every 15 seconds,
@@ -366,8 +414,12 @@ The suite covers:
 
 The full plan for the company-wide launch (teams, team-owned tools, Claude access and spend caps, connector review, security, architecture, AWS infrastructure and delivery phases) is in [docs/unitool-design-spec.docx](docs/unitool-design-spec.docx). Its source is [docs/design/build-spec.js](docs/design/build-spec.js); edit that and run `npm install && npm run build` in `docs/design` to regenerate it. The items below are the pilot-era summary.
 
-Phase 0a of that plan (security fixes, layered API, Postgres and migrations, the database run queue and standalone
-workers, logging, CI) is done. Phase 0b (containers, AWS, secrets in KMS, a container per run) is next.
+Phase 0a (security fixes, layered API, Postgres and migrations, database run queue, standalone workers, logging,
+CI) is done.
+
+Phase 0b's application side is done: images, a container per turn, the launcher service, KMS-ready credential
+encryption, metrics, the load test and the runbooks. Its AWS side waits for DevOps: infrastructure, secrets and
+network access to the MySQL replicas, Unitrail and Kapture.
 
 - **Model:** set `PLATFORM_ANTHROPIC_API_KEY` (the org key). Runs stop using an individual's Claude subscription.
 - **Jira reads:** replace the owner's Atlassian connector with a read-only service account.

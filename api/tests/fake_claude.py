@@ -6,7 +6,10 @@ import sys
 from pathlib import Path
 
 argv = sys.argv[1:]
-log = Path.cwd().parents[2] / "argv.jsonl"   # <tmp>/data/conversations/<id> -> <tmp>/argv.jsonl
+try:
+    log = Path.cwd().parents[2] / "argv.jsonl"   # <tmp>/data/conversations/<id> -> <tmp>/argv.jsonl
+except IndexError:                               # inside a run container (cwd /work)
+    log = Path("/tmp/argv.jsonl")
 with open(log, "a") as fh:
     mcp = json.loads(Path(argv[argv.index("--mcp-config") + 1]).read_text()).get("mcpServers", {})
     kap = (mcp.get("kapture") or {}).get("env") or {}

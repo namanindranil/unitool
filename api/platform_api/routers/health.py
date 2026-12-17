@@ -4,9 +4,11 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from sqlalchemy import text
 
+from platform_api import metrics
+from platform_api.config import get_settings
 from platform_api.db import SessionLocal
 
 router = APIRouter(include_in_schema=False)
@@ -35,3 +37,14 @@ def readyz(request: Request) -> JSONResponse:
         checks["redis"] = "ok" if limiter.ping() else "failed"
     ok = all(v == "ok" for v in checks.values())
     return JSONResponse({"status": "ok" if ok else "unavailable", "checks": checks}, status_code=200 if ok else 503)
+
+
+@router.get("/metrics")
+def prometheus_metrics(request: Request) -> Response:
+    """Prometheus metrics. Needs METRICS_TOKEN as a bearer token (locally without a token: this machine only)."""
+    s = get_settings()
+    host = request.client.host if request.client else ""
+    if not metrics.allowed(request.headers.get("authorization", ""), host, s.metrics_token, s.is_deployed):
+        return Response(status_code=404)
+    body, content_type = metrics.render()
+    return Response(body, media_type=content_type)

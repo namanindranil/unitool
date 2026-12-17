@@ -30,10 +30,11 @@ def main() -> None:
     s.validate()
     configure_logging(s.log_level, s.log_format)
     s.data_dir.mkdir(parents=True, exist_ok=True)
-    init_db(s.database_url, migrate=s.migrate_on_start)
+    # Each slot uses at most two connections at once (its run and its heartbeat), plus the dispatcher and reaper.
+    init_db(s.database_url, migrate=s.migrate_on_start, pool_size=2 * s.worker_slots + 4, max_overflow=4)
     with SessionLocal() as db:
         kb.ensure_index(db)
-    pool = WorkerPool(s, load_tools(s), load_repos(s), Vault(s.enc_key), slots=s.worker_slots)
+    pool = WorkerPool(s, load_tools(s), load_repos(s), Vault.from_settings(s), slots=s.worker_slots)
     stop = threading.Event()
 
     def on_signal(signum: int, _frame: object) -> None:

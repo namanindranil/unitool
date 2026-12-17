@@ -17,6 +17,15 @@ _registered = False
 LOCAL_HOSTS = ("127.0.0.1", "::1", "localhost", "testclient")
 
 
+def _is_private(host: str) -> bool:
+    """A private-network address, such as the Docker bridge in front of a local Compose stack."""
+    import ipaddress
+    try:
+        return ipaddress.ip_address(host).is_private
+    except ValueError:
+        return False
+
+
 def _google():
     global _registered
     s = get_settings()
@@ -65,7 +74,8 @@ def dev_login(body: DevLogin, request: Request, db: Session = Depends(get_db)) -
     host = request.client.host if request.client else ""
     # Dev login exists only in local and test environments (settings refuse DEV_LOGIN elsewhere), and only for
     # requests from this machine.
-    if not s.dev_login or s.env not in ("local", "test") or host not in LOCAL_HOSTS:
+    local = host in LOCAL_HOSTS or (s.dev_login_private_networks and _is_private(host))
+    if not s.dev_login or s.env not in ("local", "test") or not local:
         raise HTTPException(404, "Not found")
     user = sign_in(db, s, request, body.email, body.name, method="dev")
     return {"ok": True, "id": user.id}

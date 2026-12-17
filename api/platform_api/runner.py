@@ -11,11 +11,14 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
 import threading
 import time
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from platform_api import steps
 from platform_api.config import Settings
@@ -27,6 +30,9 @@ ATL = "mcp__claude_ai_Atlassian_MCP__"
 ATL_READ = ["getJiraIssue", "listJiraIssueComments", "searchJiraIssuesUsingJql", "searchConfluence",
             "getConfluenceContent", "executeRead", "discover", "atlassianUserInfo", "getAccessibleAtlassianResources",
             "search"]
+# Unitool's own Atlassian server (atlassian_mcp.py): read tools only, by construction.
+PLATFORM_ATL_READ = ["getJiraIssue", "listJiraIssueComments", "searchJiraIssuesUsingJql", "searchConfluence",
+                     "getConfluenceContent", "downloadJiraIssueAttachment"]
 ATL_NEVER = ["addOrEditJiraIssueComment", "editJiraIssue", "createJiraIssue", "transitionJiraIssue", "executeWrite",
              "executeDestructive", "createConfluenceContent", "updateConfluenceContent", "addGraphContext"]
 ALWAYS_BLOCKED = ["WebFetch", "WebSearch", "NotebookEdit", "ScheduleWakeup", "CronCreate", "CronDelete", "RemoteTrigger",
@@ -38,6 +44,44 @@ KB_SEARCH, KB_GET, KB_PROPOSE = "mcp__platform__kb_search", "mcp__platform__kb_g
 
 class RunError(RuntimeError):
     pass
+
+
+PLATFORM_ATL = "mcp__atlassian__"          # Unitool's own read-only Atlassian server (isolated runs)
+
+
+@dataclass(frozen=True)
+class RunLayout:
+    """Where things are, as the Claude process sees them: on this machine, or inside the run container."""
+    container: bool
+    python: str                             # interpreter for the guard hook and the platform's MCP servers
+    pkg: str                                # folder with guard.py, proposals_mcp.py, convert.py, atlassian_mcp.py
+    skills_root: str                        # the tool's files folder
+    host_skills_root: Path
+    repos: dict[str, str]                   # repo name -> folder
+    platform_atlassian: bool                # True: Unitool's Atlassian server; False: the claude.ai connector
+    internal_url: str
+
+    def skill_dir(self, host_dir: Path) -> str:
+        if not self.container:
+            return str(host_dir)
+        rel = host_dir.resolve().relative_to(self.host_skills_root.resolve())
+        return str(Path(self.skills_root) / rel) if str(rel) != "." else self.skills_root
+
+    @property
+    def atl_prefix(self) -> str:
+        return PLATFORM_ATL if self.platform_atlassian else ATL
+
+
+def host_layout(s: Settings, skill: Skill, repos: dict[str, Repo], platform_atlassian: bool) -> RunLayout:
+    return RunLayout(container=False, python=s.python, pkg=str(PKG), skills_root=str(skill.skill_dir),
+                     host_skills_root=skill.skill_dir, repos={n: str(repos[n].path) for n in skill.repos if n in repos},
+                     platform_atlassian=platform_atlassian, internal_url=s.internal_url)
+
+
+def container_layout(s: Settings, skill: Skill) -> RunLayout:
+    return RunLayout(container=True, python="/usr/local/bin/python", pkg="/opt/unitool", skills_root="/skills",
+                     host_skills_root=skill.skill_dir, repos={n: f"/repos/{n}" for n in skill.repos},
+                     platform_atlassian=True, internal_url=s.runner_internal_url or s.internal_url)
 
 
 CONTRACT = """# Platform contract: Unitool web chat
@@ -101,7 +145,7 @@ Everything you read stays in context and is billed again on every later step, so
 """
 
 
-def build_system_prompt(skill: Skill, user_name: str, user_email: str) -> str:
+def build_system_prompt(skill: Skill, user_name: str, user_email: str, layout: RunLayout | None = None) -> str:
     extra = []
     if "mysql-agent" in skill.mcp_servers:
         extra.append("Data: mysql-agent on read-only replicas (connect by serverName from list_catalog_servers; SELECT only; "
@@ -114,7 +158,8 @@ def build_system_prompt(skill: Skill, user_name: str, user_email: str) -> str:
              else "not available.")
     head = CONTRACT.format(user_name=user_name, user_email=user_email, extra_reads=" ".join(extra), shell_rule=shell,
                            skill_count=len(skill.skills))
-    parts = [f"# Skill: {ref.name} (folder {ref.dir})\n\n{ref.entry.read_text()}" for ref in skill.skills]
+    parts = [f"# Skill: {ref.name} (folder {layout.skill_dir(ref.dir) if layout else ref.dir})\n\n{ref.entry.read_text()}"
+             for ref in skill.skills]
     return head + "\n\n---\n\n".join(parts)
 
 
@@ -132,7 +177,8 @@ def catalog_server_names() -> list[str]:
 
 
 def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dict[str, str], s: Settings,
-                  py: str, known: str = "", kapture_connected: bool = True) -> None:
+                  py: str, known: str = "", kapture_connected: bool = True, layout: RunLayout | None = None,
+                  jira_connected: bool = True) -> None:
     lines = [f"# Run context ({skill.name})", "", f"- Jira: cloudId `{s.jira_cloud_id}`, site {s.jira_site}"]
     if "kapture" in skill.mcp_servers and not kapture_connected:
         lines.append("- Kapture: NOT CONNECTED for this user, so the Kapture tools are unavailable. Tell the user to "
@@ -141,14 +187,23 @@ def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dic
         names = catalog_server_names()
         if names:
             lines.append(f"- Replica serverName values ({len(names)}): " + ", ".join(names))
+    platform_atl = bool(layout and layout.platform_atlassian)
+    if skill.atlassian_read and platform_atl and not jira_connected:
+        lines.append("- Jira and Confluence: NOT CONNECTED for this user, so the Atlassian read tools are unavailable. "
+                     "Tell the user to connect Jira on Unitool's Connections page.")
     for name in skill.repos:
-        lines.append(f"- Code `{name}`: `{repos[name].path}`, branch {repos[name].branch}, commit `{shas.get(name, '?')}`")
+        path = layout.repos[name] if layout else repos[name].path
+        lines.append(f"- Code `{name}`: `{path}`, branch {repos[name].branch}, commit `{shas.get(name, '?')}`")
     if skill.attachments:
-        conv = f"{py} -I {PKG / 'convert.py'}"
+        conv = f"{layout.python if layout else py} -I {(layout.pkg if layout else str(PKG)) + '/convert.py'}"
+        download = ("1. Download: downloadJiraIssueAttachment with `attachmentId` (from getJiraIssue) and `outputPath` "
+                    "`./input/attachments/<id>-<filename>`. It saves the file; no command is needed."
+                    if platform_atl else
+                    "1. Download: executeRead with name `downloadJiraIssueAttachment`, inputs "
+                    "`{\"attachmentId\": \"<id>\", \"outputPath\": \"./input/attachments/<id>-<filename>\"}`; then run the "
+                    "returned `downloadCommand` with Bash exactly as returned.")
         lines += ["", "## Attachment commands (the only shell commands that can run)", "",
-                  "1. Download: executeRead with name `downloadJiraIssueAttachment`, inputs "
-                  "`{\"attachmentId\": \"<id>\", \"outputPath\": \"./input/attachments/<id>-<filename>\"}`; then run the "
-                  "returned `downloadCommand` with Bash exactly as returned. File names: letters, digits, . - _ space ( ) +.",
+                  download + " File names: letters, digits, . - _ space ( ) +.",
                   f"2. Convert .xlsx/.xlsm/.docx/.pptx/.csv: `{conv} './input/attachments/<file>'`. Every CSV also gets "
                   "`<file>.summary.txt` with row count, columns and top values: read that first for counts."]
     if skill.knowledge != "readwrite":
@@ -161,25 +216,37 @@ def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dic
     (workdir / "input" / "context.md").write_text("\n".join(lines) + "\n")
 
 
-def mcp_config(skill: Skill, s: Settings, kapture_login: tuple[str, str] | None = None) -> dict:
-    from platform_api import kapture
-    claude_json = Path.home() / ".claude.json"
-    registered = json.loads(claude_json.read_text()).get("mcpServers", {}) if claude_json.exists() else {}
+def mcp_config(skill: Skill, s: Settings, kapture_login: tuple[str, str] | None = None,
+               layout: RunLayout | None = None, jira_login: tuple[str, str, str] | None = None) -> dict:
+    """MCP servers for one run: the tool's connectors, the platform's own tools, and (isolated runs) Unitool's
+    read-only Atlassian server with the user's Jira login. Credentials appear only here, in a file only this run
+    can read, deleted when the run ends."""
+    from platform_api import connectors
+    layout = layout or host_layout(s, skill, {}, platform_atlassian=False)
+    source = "builtin" if layout.container else s.connectors_source
     servers = {}
     for name in skill.mcp_servers:
+        user_env: dict[str, str] = {}
         if name == "kapture":
-            if kapture_login:      # the user's own login; host credentials are never used
-                servers[name] = kapture.server_config_for(*kapture_login)
-            continue
-        if name not in registered:
-            raise RunError(f"MCP server {name!r} is not registered in ~/.claude.json")
-        servers[name] = {k: registered[name][k] for k in ("type", "command", "args", "env", "url") if k in registered[name]}
-    servers["platform"] = {"type": "stdio", "command": s.python, "args": ["-I", str(PKG / "proposals_mcp.py")]}
+            if not kapture_login:          # the user's own login only; host credentials are never used
+                continue
+            user_env = {"KAPTURE_USERNAME": kapture_login[0], "KAPTURE_PASSWORD": kapture_login[1]}
+        try:
+            servers[name] = connectors.server_config(name, source, user_env)
+        except connectors.ConnectorError as exc:
+            raise RunError(str(exc)) from exc
+    servers["platform"] = {"type": "stdio", "command": layout.python, "args": ["-I", f"{layout.pkg}/proposals_mcp.py"]}
+    if skill.atlassian_read and layout.platform_atlassian and jira_login:
+        email, token, base = jira_login
+        env = {"ATLASSIAN_EMAIL": email, "ATLASSIAN_TOKEN": token, "ATLASSIAN_SITE": s.jira_site,
+               "ATLASSIAN_JIRA_BASE": base or s.jira_site, "ATLASSIAN_CLOUD_ID": s.jira_cloud_id}
+        servers["atlassian"] = {"type": "stdio", "command": layout.python,
+                                "args": ["-I", f"{layout.pkg}/atlassian_mcp.py"], "env": env}
     return {"mcpServers": servers}
 
 
-def hooks(s: Settings) -> str:
-    guard = f"{s.python} -I {PKG / 'guard.py'}"
+def hooks(s: Settings, layout: RunLayout | None = None) -> str:
+    guard = f"{layout.python} -I {layout.pkg}/guard.py" if layout else f"{s.python} -I {PKG / 'guard.py'}"
     return json.dumps({"hooks": {"PreToolUse": [
         {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{guard} bash"}]},
         {"matcher": "mcp__mysql-agent__execute_query", "hooks": [{"type": "command", "command": f"{guard} mysql_query"}]},
@@ -187,13 +254,16 @@ def hooks(s: Settings) -> str:
     ]}})
 
 
-def command(skill: Skill, s: Settings, prompt: str, system_file: Path, mcp_file: Path, repo_paths: list[Path],
-            resume: str | None, strict_mcp: bool = False) -> list[str]:
+def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp_file: Path | str,
+            repo_paths: list[Path] | list[str], resume: str | None, strict_mcp: bool = False,
+            layout: RunLayout | None = None) -> list[str]:
+    atl = layout.atl_prefix if layout else ATL
+    py, pkg = (layout.python, layout.pkg) if layout else (s.python, str(PKG))
     allowed = ["Edit(./out/**)", "Write(./out/**)"] + list(skill.tools)
     if skill.atlassian_read:
-        allowed += [ATL + t for t in ATL_READ]
+        allowed += [atl + t for t in (PLATFORM_ATL_READ if atl == PLATFORM_ATL else ATL_READ)]
     if skill.attachments:
-        allowed += ["Bash(curl:*)", f"Bash({s.python} -I {PKG / 'convert.py'}:*)"]
+        allowed += ([] if atl == PLATFORM_ATL else ["Bash(curl:*)"]) + [f"Bash({py} -I {pkg}/convert.py:*)"]
     if skill.proposals:
         allowed.append(PROPOSE)
     allowed += [KB_SEARCH, KB_GET] + ([KB_PROPOSE] if skill.knowledge == "readwrite" else [])
@@ -206,8 +276,8 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path, mcp_file:
            "--effort", skill.effort,
            "--append-system-prompt-file", str(system_file), "--permission-mode", "dontAsk",
            "--allowedTools", ",".join(allowed), "--disallowedTools", ",".join(disallowed),
-           "--setting-sources", "project", "--settings", hooks(s), "--mcp-config", str(mcp_file),
-           "--add-dir", str(skill.skill_dir)]
+           "--setting-sources", "project", "--settings", hooks(s, layout), "--mcp-config", str(mcp_file),
+           "--add-dir", layout.skills_root if layout else str(skill.skill_dir)]
     for p in repo_paths:
         cmd += ["--add-dir", str(p)]
     if strict_mcp:
@@ -231,14 +301,17 @@ class Isolation:
     config_dir: Path | None         # per-chat Claude config folder, or None to use the host's
     resume: str | None              # session to resume (None when it lives in a config the run cannot see)
     notice: str = ""
+    container: bool = False         # run inside its own container
 
 
-def isolation(s: Settings, workdir: Path, resume: str | None) -> Isolation:
+def isolation(s: Settings, workdir: Path, resume: str | None, skill: Skill | None = None) -> Isolation:
     """With RUN_ISOLATION=config every chat gets its own Claude config folder, so a run can never read the
     operator's Claude login, settings, history or MCP servers. Sessions started before isolation was switched on
     live in the host's config and cannot be resumed; those chats continue in a new session."""
     if s.run_isolation == "none":
         return Isolation(None, resume)
+    from platform_api.connectors import packaged
+    container = s.run_isolation == "container" and (skill is None or packaged(skill.mcp_servers))
     if not explicit_credential():
         raise RunError("Runs are isolated (RUN_ISOLATION=config) but no Claude credential is configured. "
                        "Set PLATFORM_ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN.")
@@ -246,14 +319,17 @@ def isolation(s: Settings, workdir: Path, resume: str | None) -> Isolation:
     config_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
     if resume and not any(config_dir.glob(f"projects/*/{resume}.jsonl")):
         return Isolation(config_dir, None, "This chat continues in a fresh session: earlier turns were made before "
-                                           "runs were isolated, so the model does not see them.")
-    return Isolation(config_dir, resume)
+                                           "runs were isolated, so the model does not see them.", container)
+    return Isolation(config_dir, resume, container=container)
 
 
-def env(s: Settings, skill: Skill, config_dir: Path | None = None) -> dict[str, str]:
-    keep = ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL", "SSL_CERT_FILE")
+def env(s: Settings, skill: Skill, config_dir: Path | str | None = None, layout: RunLayout | None = None
+        ) -> dict[str, str]:
+    container = bool(layout and layout.container)
+    keep = () if container else ("PATH", "HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "SHELL", "SSL_CERT_FILE")
     e = {k: os.environ[k] for k in keep if k in os.environ}
-    e.update({"PLATFORM_PY": s.python, "PLATFORM_CONVERT": str(PKG / "convert.py"),
+    py, pkg = (layout.python, layout.pkg) if layout else (s.python, str(PKG))
+    e.update({"PLATFORM_PY": py, "PLATFORM_CONVERT": f"{pkg}/convert.py",
               "PLATFORM_ATTACHMENTS": "1" if skill.attachments else "0", "MAX_MCP_OUTPUT_TOKENS": "25000"})
     # Auth, in order: org API key (production) > long-lived subscription token from
     # `claude setup-token` (pilot, unattended) > the interactive `claude auth login` session.
@@ -282,9 +358,49 @@ def snapshot(out_dir: Path) -> dict[str, float]:
     return {p.name: p.stat().st_mtime for p in out_dir.iterdir() if p.is_file()} if out_dir.exists() else {}
 
 
+class _HostProcess:
+    """A run as a child process of this worker (no container)."""
+
+    def __init__(self, argv: list[str], cwd: Path, env_: dict[str, str], errlog) -> None:
+        self.proc = subprocess.Popen(argv, cwd=cwd, env=env_, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                     stderr=errlog, text=True, bufsize=1)
+        self._errlog = errlog
+
+    def lines(self):
+        assert self.proc.stdout is not None      # Popen(stdout=PIPE)
+        yield from self.proc.stdout
+
+    def wait(self) -> int:
+        return self.proc.wait()
+
+    def kill(self) -> None:
+        self.proc.kill()
+
+    def stderr_text(self) -> str:
+        self._errlog.seek(0)
+        return self._errlog.read()
+
+
+_LAUNCHER: Any = None
+
+
+def launcher_for(s: Settings) -> Any:
+    """The launcher for container runs: a local Docker client, or the launcher service over a Unix socket."""
+    global _LAUNCHER
+    if _LAUNCHER is None:
+        from platform_api.launcher import DockerLauncher, Policy, RemoteLauncher
+        if s.launcher.startswith("unix://"):
+            _LAUNCHER = RemoteLauncher(s.launcher[len("unix://"):], s.launcher_token)
+        else:
+            roots = (s.data_dir / "conversations", s.data_dir / "run-config", s.data_dir / "repos")
+            _LAUNCHER = DockerLauncher(Policy(image=s.runner_image, allowed_roots=roots, network=s.runner_network))
+    return _LAUNCHER
+
+
 def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path, prompt: str, user_name: str,
              user_email: str, resume: str | None, emit, known: str = "", run_token: str = "",
-             kapture_login: tuple[str, str] | None = None) -> tuple[TurnResult, dict[str, str], list[dict]]:
+             kapture_login: tuple[str, str] | None = None, jira_login: tuple[str, str, str] | None = None,
+             run_id: str = "") -> tuple[TurnResult, dict[str, str], list[dict]]:
     """emit(kind, payload) is called for every event worth showing. Returns (result, code shas, changed files)."""
     shas, warnings = {}, []
     for name in skill.repos:
@@ -296,55 +412,72 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     if "kapture" in skill.mcp_servers and not kapture_login:
         emit("notice", {"text": "Kapture is not connected for you, so this run cannot read Kapture tickets. "
                                 "Connect it on the Connections page."})
-    iso = isolation(s, workdir, resume)
+    iso = isolation(s, workdir, resume, skill)
     if iso.notice:
         emit("notice", {"text": iso.notice})
-    write_context(workdir, skill, repos, shas, s, s.python, known, kapture_connected=bool(kapture_login))
-    private = s.data_dir / "private"
-    private.mkdir(mode=0o700, parents=True, exist_ok=True)
+    isolated = iso.config_dir is not None
+    layout = container_layout(s, skill) if iso.container else host_layout(s, skill, repos, platform_atlassian=isolated)
+    if skill.atlassian_read and layout.platform_atlassian and not jira_login:
+        emit("notice", {"text": "Jira is not connected for you, so this run cannot read Jira or Confluence. Connect "
+                                "it on the Connections page."})
+    write_context(workdir, skill, repos, shas, s, s.python, known, kapture_connected=bool(kapture_login),
+                  layout=layout, jira_connected=bool(jira_login))
+    # Per-run folder for the system prompt and MCP config (which holds this user's connector credentials).
+    # Only this run can read it, and it is removed when the run ends.
     stamp = f"{workdir.name}-{int(time.time() * 1000)}"
-    system_file, mcp_file = private / f"system-{stamp}.md", private / f"mcp-{stamp}.json"
-    system_file.write_text(build_system_prompt(skill, user_name, user_email))
-    mcp_file.write_text(json.dumps(mcp_config(skill, s, kapture_login)))
+    run_cfg = s.data_dir / "run-config" / stamp
+    run_cfg.mkdir(mode=0o700, parents=True)
+    system_file, mcp_file = run_cfg / "system.md", run_cfg / "mcp.json"
+    system_file.write_text(build_system_prompt(skill, user_name, user_email, layout))
+    mcp_file.write_text(json.dumps(mcp_config(skill, s, kapture_login, layout, jira_login)))
     os.chmod(mcp_file, 0o600)
-    repo_paths = {n: str(repos[n].path) for n in skill.repos}
+    cfg_seen = "/run-config" if layout.container else str(run_cfg)
+    argv = command(skill, s, prompt, f"{cfg_seen}/system.md", f"{cfg_seen}/mcp.json", list(layout.repos.values()),
+                   iso.resume, strict_mcp=isolated, layout=layout)
+    run_env = {**env(s, skill, "/work/.claude" if layout.container else iso.config_dir, layout),
+               "PLATFORM_RUN_TOKEN": run_token, "PLATFORM_INTERNAL_URL": layout.internal_url}
     before = snapshot(workdir / "out")
     res = TurnResult()
     pending: dict[str, str] = {}     # tool_use id -> tool name
     log = open(workdir / f"stream-{stamp}.jsonl", "w")  # noqa: SIM115 - closed in the finally block below
     errlog = open(workdir / f"stderr-{stamp}.log", "w+")  # noqa: SIM115 - closed in the finally block below
+    proc = None
     try:
-        proc = subprocess.Popen(command(skill, s, prompt, system_file, mcp_file, list(map(Path, repo_paths.values())),
-                                        iso.resume, strict_mcp=iso.config_dir is not None), cwd=workdir,
-                                env={**env(s, skill, iso.config_dir), "PLATFORM_RUN_TOKEN": run_token,
-                                     "PLATFORM_INTERNAL_URL": s.internal_url},
-                                stdin=subprocess.DEVNULL,
-                                stdout=subprocess.PIPE, stderr=errlog, text=True, bufsize=1)
+        if layout.container:
+            from platform_api.launcher import Mount, RunSpec
+            # A snapshot of the tool's skill files for this run, so containers mount only data-folder paths.
+            skills_copy = run_cfg / "skills"
+            shutil.copytree(skill.skill_dir, skills_copy, ignore=shutil.ignore_patterns(".*", "__pycache__"))
+            mounts = [Mount(str(workdir), "/work", read_only=False), Mount(str(run_cfg), "/run-config"),
+                      Mount(str(skills_copy), "/skills")]
+            mounts += [Mount(str(repos[n].path), f"/repos/{n}") for n in skill.repos]
+            spec = RunSpec(run_id=run_id or uuid.uuid4().hex, image=s.runner_image, args=argv[1:], env=run_env,
+                           mounts=mounts, timeout_s=s.run_timeout_s)
+            proc = launcher_for(s).start(spec)
+        else:
+            proc = _HostProcess(argv, workdir, run_env, errlog)
         timer = threading.Timer(s.run_timeout_s, proc.kill)
         timer.start()
         try:
-            assert proc.stdout is not None      # Popen(stdout=PIPE)
-            for line in proc.stdout:
-                log.write(line)
+            for line in proc.lines():
+                log.write(line if line.endswith("\n") else line + "\n")
                 try:
                     ev = json.loads(line)
                 except json.JSONDecodeError:
                     continue
-                _handle(ev, res, pending, repo_paths, emit)
-            proc.wait()
-            errlog.seek(0)
-            stderr = errlog.read()[-800:]
+                _handle(ev, res, pending, layout.repos, emit)
+            code = proc.wait()
+            stderr = proc.stderr_text()[-800:]
         finally:
             timer.cancel()
     finally:
         log.close()
         errlog.close()
-        mcp_file.unlink(missing_ok=True)
-        system_file.unlink(missing_ok=True)
+        shutil.rmtree(run_cfg, ignore_errors=True)
     if not res.final_text and res.texts:
         res.final_text = "\n\n".join(res.texts)
-    if proc.returncode not in (0, None) and not res.final_text:
-        res.is_error, res.error = True, (stderr or f"claude exited {proc.returncode}").strip()
+    if code not in (0, None) and not res.final_text:
+        res.is_error, res.error = True, (stderr or f"claude exited {code}").strip()
     after = snapshot(workdir / "out")
     files = [{"name": n, "size": (workdir / "out" / n).stat().st_size} for n, t in after.items() if before.get(n) != t]
     return res, shas, files

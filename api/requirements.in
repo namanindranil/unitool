@@ -16,3 +16,5 @@ mcp>=1.2,<2
 openpyxl>=3.1,<4
 certifi>=2024.2
 html2text>=2024.2.26
+boto3>=1.35,<2
+prometheus-client>=0.21,<1

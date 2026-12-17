@@ -31,7 +31,7 @@ def test_connect_kapture_stores_encrypted(client_for, monkeypatch):
     assert row.password_enc != "good-pass" and "good-pass" not in row.password_enc
     from platform_api.config import get_settings
     from platform_api.security import Vault
-    assert Vault(get_settings().enc_key).open(row.password_enc) == "good-pass"
+    assert Vault.from_settings(get_settings()).open(row.password_enc) == "good-pass"
     db.close()
     assert c.delete("/api/me/kapture").json()["connected"] is False
     assert c.get("/api/me").json()["kapture"]["connected"] is False

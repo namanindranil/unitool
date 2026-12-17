@@ -54,8 +54,8 @@ const body = [
   new Paragraph({ heading: HeadingLevel.TITLE, children: [run("Unitool")] }),
   new Paragraph({ children: [run("Platform design and specification for company-wide launch", { size: 28, color: "555555" })], spacing: { after: 240 } }),
   ...table(["Field", "Value"], [
-    ["Document", "Unitool design and spec, version 1.1"],
-    ["Status", "Draft for review. Phase 0a implemented (section 14)"],
+    ["Document", "Unitool design and spec, version 1.2"],
+    ["Status", "Draft for review. Phase 0a and the application side of 0b implemented (section 14)"],
     ["Owner", "Naman Indranil (Product, Uniware WMS)"],
     ["Reviewers", "Tech lead, DevOps, Information Security"],
     ["Last updated", "17 December 2026"],
@@ -461,6 +461,24 @@ const body = [
   H2("Still open from phase 0a"),
   B("S8 (KMS envelope encryption) and the container per run move with phase 0b, as planned."),
   B("CI has not run on GitHub yet; confirm GitHub Actions accepts this repository's SHA-256 object format when the branch is pushed."),
+
+  H2("Phase 0b, application side (built locally; AWS waits for DevOps)"),
+  ...table(["Item", "What was built"], [
+    ["Images", "App (API and workers), runner (one per turn) and launcher. Non-root, pinned base images (Python 3.12.16, Node 22.24.0, Docker CLI 29.10.2), hash-locked Python and Node dependencies. CI builds all three"],
+    ["S3 container per turn", "Read-only root, no capabilities, no-new-privileges, CPU, memory and process limits, own network, non-root user; mounts only the chat folder, a per-run config folder (removed after the turn) and a snapshot of the skill files. Verified inside a real container in CI"],
+    ["Launcher service", "The only component with the Docker socket. Validates every run against a fixed policy (runner image only, data-folder mounts only, allowed environment only); workers reach it over a Unix socket with a shared token"],
+    ["Jira and Confluence in containers", "Unitool's own read-only Atlassian server (HTTP GET only) using each user's own Jira token, as decided"],
+    ["Connector registry", "Packaged connectors (Kapture, Unitrail) run from the images; mysql-agent stays a host connector for now, so CR solutioning and On-call keep config isolation"],
+    ["S8 stored credentials", "AES-256-GCM with per-value KMS data keys (KMS_KEY_ID, required in staging and production) or a local keyring with key ids; the pilot's values still open; rotate_keys re-seals everything"],
+    ["Metrics", "Prometheus /metrics behind a bearer token: requests by route, queue depth and age, running turns, turns, duration and cost per tool"],
+    ["Load test", "100 users x 2 turns on the Compose stack (fake model, 16 worker slots): 200 of 200 finished. It found and fixed connection-pool starvation and an address-based rate limit that would throttle a whole office"],
+    ["Runbooks", "docs/runbooks.md: queueing, lost worker, database failover, Claude key problems, Google outage, leaked credentials, connector problems, launcher down, deploy and rollback"],
+  ], [2600, W - 2600]),
+  H2("Decisions made during 0b"),
+  B("**Jira reads use each user's own Jira token** in isolated runs (the claude.ai connector is not available there)."),
+  B("**mysql-agent is not packaged yet.** CR solutioning and On-call cannot run on AWS until it is (or until the connector catalog in phase 3 packages it); Info Lookup and new team tools can."),
+  B("**Infrastructure as code waits for DevOps' choice of tool.** Section 8 remains the target design."),
+  B("**Database connection budget:** each API container runs 4 processes with up to 15 connections each (60); workers size their pool from their slots. Keep the total under Postgres max_connections or use RDS Proxy."),
 ];
 
 const doc = new Document({
