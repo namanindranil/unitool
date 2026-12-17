@@ -11,7 +11,8 @@ is refused. Routers call `require(...)`; services may call `can(...)` for a yes/
 | see a team, its members    | no       | own team            | any         |
 | move people in or out      | no       | own team <-> Unassigned | any     |
 | see usage (no chat text)   | no       | own team            | all         |
-| teams, roles, tools, keys, knowledge, audit | no | no       | yes         |
+| a tool's settings and key  | no       | tools their team owns | any       |
+| teams, roles, knowledge, audit | no   | no                  | yes         |
 """
 from __future__ import annotations
 
@@ -36,7 +37,8 @@ class Action(str, Enum):
     TEAM_REPORTS = "team.reports"             # a team's usage and cost, never chat text
     ADMIN_USERS = "admin.users"               # roles, disabling, per-user grants, access decisions
     ADMIN_TEAMS = "admin.teams"               # create, rename, delete teams; set their tools
-    ADMIN_TOOLS = "admin.tools"
+    ADMIN_TOOLS = "admin.tools"               # every tool's settings, imports and reviews
+    TOOL_MANAGE = "tool.manage"               # one tool's settings, key, caps and grants (its owning team's admins)
     ADMIN_REPORTS = "admin.reports"           # every team's usage, and the audit log
     ADMIN_KNOWLEDGE = "admin.knowledge"
 
@@ -69,6 +71,11 @@ def can(user: User, action: Action, resource: object = None, *, tool_ids: Iterab
         if user.is_super_admin:
             return True
         return user.is_team_admin and resource.id == user.team_id and not resource.system
+    if action is Action.TOOL_MANAGE:
+        owner = getattr(resource, "owner_team_id", None)
+        if owner is None:
+            return False
+        return user.is_super_admin or (user.is_team_admin and owner == user.team_id)
     if action is Action.TOOL_USE:
         return isinstance(resource, str) and resource in allowed_tool_ids(user, tool_ids)
     if action in (Action.CONVERSATION_READ, Action.CONVERSATION_WRITE):
@@ -91,6 +98,8 @@ def require(user: User, action: Action, resource: object = None, *, tool_ids: It
         raise HTTPException(403, "You do not have access to this tool")
     if action in _TEAM_SCOPED:
         raise HTTPException(403, "Only this team's admins can do that")
+    if action is Action.TOOL_MANAGE:
+        raise HTTPException(403, "Only admins of the team that owns this tool can do that")
     if action is Action.ADMIN_AREA:
         raise HTTPException(403, "Admins only")
     raise HTTPException(403, "Super admins only")

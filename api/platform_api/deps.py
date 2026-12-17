@@ -13,6 +13,7 @@ from platform_api.policy import Action, require
 from platform_api.repos import Repo
 from platform_api.security import Vault
 from platform_api.services.runs import RunQueue
+from platform_api.services.tool_registry import ToolRegistry
 from platform_api.tools import Tool
 
 
@@ -28,8 +29,10 @@ def settings() -> Settings:
     return get_settings()
 
 
-def tools(request: Request) -> dict[str, Tool]:
-    return request.app.state.skills
+def tools(request: Request, db: Session = Depends(get_db)) -> dict[str, Tool]:
+    """Published tools, from the database (cached per process until a tool changes)."""
+    registry: ToolRegistry = request.app.state.registry
+    return registry.get(db)
 
 
 def repos(request: Request) -> dict[str, Repo]:

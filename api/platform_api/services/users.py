@@ -19,7 +19,7 @@ from platform_api.db import AccessRequest, Team, TeamTool, User, UserSkill, audi
 from platform_api.policy import Action, allowed_tool_ids, require
 from platform_api.presenters import iso, user_out
 from platform_api.schemas import AdminUserIn, AdminUserPatch
-from platform_api.services.teams import get_team, unassigned_team
+from platform_api.services.teams import get_team, leaving, unassigned_team
 from platform_api.tools import Tool
 
 MIN_SUPER_ADMINS = 2
@@ -73,6 +73,7 @@ def change_user(db: Session, tools: dict[str, Tool], admin: User, uid: int, body
     if body.teamId is not None and body.teamId != u.team_id:
         team = get_team(db, body.teamId)
         changes["team"] = team.name
+        leaving(db, u, u.team_id)
         u.team_id = team.id
         if u.role == "team_admin":
             u.role = "member"                       # admin of the old team only

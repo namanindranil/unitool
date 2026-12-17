@@ -1,4 +1,4 @@
-"""A user's own connections (Jira, Kapture) and the status of shared ones."""
+"""A user's own connections (Claude, Jira, Kapture) and the status of shared ones."""
 from __future__ import annotations
 
 from fastapi import APIRouter, Depends
@@ -8,12 +8,28 @@ from platform_api.config import Settings
 from platform_api.db import User
 from platform_api.deps import current_user, get_db, repos, settings, tools, vault
 from platform_api.repos import Repo
-from platform_api.schemas import JiraConnect, KaptureConnect
+from platform_api.schemas import ClaudeTokenIn, JiraConnect, KaptureConnect
 from platform_api.security import Vault
-from platform_api.services import connections
+from platform_api.services import claude_access, connections
 from platform_api.tools import Tool
 
 router = APIRouter(prefix="/api", tags=["connections"])
+
+
+@router.get("/me/claude")
+def claude_status(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    return claude_access.user_status(db, user)
+
+
+@router.put("/me/claude")
+def connect_claude(body: ClaudeTokenIn, user: User = Depends(current_user), db: Session = Depends(get_db),
+                   v: Vault = Depends(vault)) -> dict:
+    return claude_access.connect_user(db, v, user, body.token)
+
+
+@router.delete("/me/claude")
+def disconnect_claude(user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
+    return claude_access.disconnect_user(db, user)
 
 
 @router.put("/me/jira")

@@ -7,6 +7,7 @@ from pydantic import BaseModel, Field
 class NewConversation(BaseModel):
     skillId: str = Field(max_length=40)
     text: str = Field(min_length=1, max_length=20000)
+    model: str = Field(default="", max_length=60)      # one of the tool's models; empty: the tool's default
 
 
 class NewMessage(BaseModel):
@@ -62,6 +63,58 @@ class MemberIn(BaseModel):
 
 class Decision(BaseModel):
     decision: str = Field(pattern="^(grant_user|grant_team|decline)$")
+
+
+class ClaudeTokenIn(BaseModel):
+    token: str = Field(min_length=20, max_length=500)
+
+
+class ToolKeyIn(BaseModel):
+    key: str = Field(min_length=20, max_length=500)
+
+
+class CapRequestIn(BaseModel):
+    amount: float = Field(gt=0, le=10_000)          # the monthly cap asked for, in US dollars
+    reason: str = Field(default="", max_length=300)
+
+
+class CapDecisionIn(BaseModel):
+    grant: bool
+    amount: float | None = Field(default=None, gt=0, le=10_000)
+
+
+class UserCapIn(BaseModel):
+    monthlyCap: float | None = Field(default=None, ge=0, le=10_000)    # None: back to the tool's default
+    reason: str = Field(default="", max_length=300)
+
+
+class ToolSettingsIn(BaseModel):
+    defaultModel: str | None = Field(default=None, max_length=60)
+    allowedModels: list[str] | None = None
+    claudeMode: str | None = Field(default=None, max_length=12)
+    perUserCap: float | None = None
+    toolCap: float | None = None
+    everyone: bool | None = None
+
+
+class GrantIn(BaseModel):
+    on: bool
+
+
+class ShareIn(BaseModel):
+    toUserId: int
+
+
+class ShareDecisionIn(BaseModel):
+    accept: bool
+
+
+class ShareCapIn(BaseModel):
+    teamCap: float | None = Field(default=None, ge=0, le=10_000)
+
+
+class ChatModelIn(BaseModel):
+    model: str = Field(max_length=60)
 
 
 class ToolModelIn(BaseModel):

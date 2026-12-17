@@ -12,6 +12,9 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<
   const [kBusy, setKBusy] = useState(false);
   const [kError, setKError] = useState("");
   const [token, setToken] = useState("");
+  const [cToken, setCToken] = useState("");
+  const [cBusy, setCBusy] = useState(false);
+  const [cError, setCError] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => { api.get<{ shared: Shared[]; repos: RepoS[] }>("/api/connections").then(setData); }, []);
@@ -24,9 +27,44 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<
       </div>
 
       <section className="stack-12">
-        <div><h2 className="h2">Your accounts</h2><span className="muted small">Used only for writes you approve</span></div>
+        <div><h2 className="h2">Your accounts</h2><span className="muted small">Each is used only for your own runs and the writes you approve</span></div>
         <div className="card">
           <div className="conn-row">
+            <span className="conn-icon claude" aria-hidden="true">C</span>
+            <div className="grow min0">
+              <div className="strong">Claude</div>
+              <div className="muted small">{me.claude.connected
+                ? `Connected with the token ending ${me.claude.last4}. Used by tools that run on your own account.`
+                : "Some tools run on your own Claude account rather than a shared key. Connect it to use them."}</div>
+              {me.claude.error && <div className="note note-warning">{me.claude.error}. Connect again with a fresh token.</div>}
+            </div>
+            {me.claude.connected ? (
+              <>
+                <span className={"chip " + (me.claude.error ? "chip-gold" : "chip-success")}>{me.claude.error ? "Needs a new token" : "Connected"}</span>
+                <button className="btn btn-tertiary btn-sm" onClick={async () => { await api.del("/api/me/claude"); await onChange(); }}>Disconnect</button>
+              </>
+            ) : <span className="chip chip-grey">Not connected</span>}
+          </div>
+          {(!me.claude.connected || me.claude.error) && (
+            <form className="conn-form" onSubmit={async (e) => {
+              e.preventDefault(); setCBusy(true); setCError("");
+              try { await api.put("/api/me/claude", { token: cToken }); setCToken(""); await onChange(); }
+              catch (x) { setCError((x as Error).message); } finally { setCBusy(false); }
+            }}>
+              <ol className="muted small conn-steps">
+                <li>In a terminal on your laptop, run <code>claude setup-token</code> and sign in with your Unicommerce Claude account.</li>
+                <li>Paste the token it prints (it starts with <code>sk-ant-oat</code>). It lasts a year.</li>
+              </ol>
+              <div className="field">
+                <label className="field-label" htmlFor="claude-token">Claude token</label>
+                <input id="claude-token" className="input mono" type="password" required autoComplete="off" value={cToken} onChange={(e) => setCToken(e.target.value)} />
+                <span className="muted small">Stored encrypted and used only for your own runs. Revoke it any time at claude.ai, Settings, Claude Code.</span>
+              </div>
+              {cError && <div className="note note-danger">{cError}</div>}
+              <div><button className="btn btn-primary" type="submit" disabled={cBusy}>Connect Claude</button></div>
+            </form>
+          )}
+          <div className="conn-row conn-row-sep">
             <span className="conn-icon info" aria-hidden="true">J</span>
             <div className="grow min0">
               <div className="strong">Jira</div>

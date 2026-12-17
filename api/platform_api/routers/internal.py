@@ -17,7 +17,7 @@ router = APIRouter(prefix="/internal/kb", include_in_schema=False)
 
 def run_context(request: Request, db: Session = Depends(get_db)) -> kb.RunCtx:
     run = runs.live_run_by_token(db, request.headers.get("X-Run-Token", ""))
-    tool = request.app.state.skills.get(run.skill_id) if run else None
+    tool = request.app.state.registry.get(db).get(run.skill_id) if run else None
     if run is None or tool is None:
         raise HTTPException(403, "Not a live skill run")
     all_repos = request.app.state.repos

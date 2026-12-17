@@ -12,7 +12,7 @@ from starlette.concurrency import run_in_threadpool
 from platform_api.config import Settings
 from platform_api.db import SessionLocal, User
 from platform_api.deps import current_user, get_db, run_queue, settings, tools
-from platform_api.schemas import NewConversation, NewMessage
+from platform_api.schemas import ChatModelIn, NewConversation, NewMessage
 from platform_api.services import conversations as convs
 from platform_api.tools import Tool
 from platform_api.web_security import file_response_headers
@@ -31,8 +31,14 @@ def list_conversations(user: User = Depends(current_user), db: Session = Depends
 @router.post("")
 def create_conversation(body: NewConversation, user: User = Depends(current_user), db: Session = Depends(get_db),
                         queue=Depends(run_queue), all_tools: dict[str, Tool] = Depends(tools)) -> dict:
-    conv, run = convs.create(db, queue, all_tools, user, body.skillId, body.text)
+    conv, run = convs.create(db, queue, all_tools, user, body.skillId, body.text, body.model)
     return {"id": conv.id, "runId": run.id}
+
+
+@router.put("/{cid}/model")
+def set_model(cid: str, body: ChatModelIn, user: User = Depends(current_user), db: Session = Depends(get_db),
+              all_tools: dict[str, Tool] = Depends(tools)) -> dict:
+    return convs.set_model(db, all_tools, user, cid, body.model)
 
 
 @router.post("/{cid}/messages")

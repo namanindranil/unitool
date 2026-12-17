@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useState } from "react";
 import { ago, api, duration, Me, money, Role, ROLE_LABEL, Skill, TeamRef, tokens } from "../api";
 import { Link, navigate } from "../router";
 import { Knowledge } from "./Knowledge";
+import { ManagedTools, SharedWithUs } from "./ToolSettings";
 
 type AUser = { id: number; email: string; name: string; role: Role; isAdmin: boolean; locked: boolean; disabled: boolean; team: TeamRef | null; skills: string[]; extraSkills: string[]; lastSeenAt: string | null };
 type ATeam = { id: number; name: string; description: string; system: boolean; tools: string[]; memberCount: number };
@@ -23,14 +24,15 @@ export function Admin({ path, skills, me }: { path: string; skills: Skill[]; me:
   if (!me.isAdmin) return <TeamAdminArea path={path} me={me} skills={skills} />;
   const tab = path.startsWith("/admin/usage") ? "usage" : path.startsWith("/admin/audit") ? "audit"
     : path.startsWith("/admin/knowledge") ? "knowledge" : path.startsWith("/admin/tools") ? "tools"
-      : path.startsWith("/admin/teams") ? "teams" : "users";
+      : path.startsWith("/admin/shares") ? "shares" : path.startsWith("/admin/teams") ? "teams" : "users";
   const teamId = Number(path.match(/^\/admin\/teams\/(\d+)/)?.[1] ?? 0);
   return (
     <main className="page page-wide">
       <nav aria-label="Admin" className="subnav">
         <Link to="/admin/users" className={"subnav-link" + (tab === "users" ? " active" : "")}>Users and access</Link>
         <Link to="/admin/teams" className={"subnav-link" + (tab === "teams" ? " active" : "")}>Teams</Link>
-        <Link to="/admin/tools" className={"subnav-link" + (tab === "tools" ? " active" : "")}>Tools and models</Link>
+        <Link to="/admin/tools" className={"subnav-link" + (tab === "tools" ? " active" : "")}>Tools</Link>
+        <Link to="/admin/shares" className={"subnav-link" + (tab === "shares" ? " active" : "")}>Shares</Link>
         <Link to="/admin/usage" className={"subnav-link" + (tab === "usage" ? " active" : "")}>Usage and cost</Link>
         <Link to="/admin/knowledge" className={"subnav-link" + (tab === "knowledge" ? " active" : "")}>Knowledge</Link>
         <Link to="/admin/audit" className={"subnav-link" + (tab === "audit" ? " active" : "")}>Audit log</Link>
@@ -46,23 +48,29 @@ export function Admin({ path, skills, me }: { path: string; skills: Skill[]; me:
       {tab === "usage" && <UsageView endpoint="/api/admin/usage" title="Usage and cost" lead="Runs, cost and tools used by each person, across every team." />}
       {tab === "audit" && <AuditTab skills={skills} />}
       {tab === "knowledge" && <Knowledge />}
-      {tab === "tools" && <ToolsTab />}
+      {tab === "tools" && <ManagedTools me={me} />}
+      {tab === "shares" && <SharedWithUs me={me} />}
     </main>
   );
 }
 
 function TeamAdminArea({ path, me, skills }: { path: string; me: Me; skills: Skill[] }) {
-  const tab = path.startsWith("/admin/team-usage") ? "usage" : "team";
+  const tab = path.startsWith("/admin/team-usage") ? "usage" : path.startsWith("/admin/tools") ? "tools"
+    : path.startsWith("/admin/shares") ? "shares" : "team";
   if (!me.team) return null;
   return (
     <main className="page page-wide">
       <nav aria-label="Team admin" className="subnav">
         <Link to="/admin/team" className={"subnav-link" + (tab === "team" ? " active" : "")}>My team</Link>
         <Link to="/admin/team-usage" className={"subnav-link" + (tab === "usage" ? " active" : "")}>Team usage</Link>
+        <Link to="/admin/tools" className={"subnav-link" + (tab === "tools" ? " active" : "")}>Our tools</Link>
+        <Link to="/admin/shares" className={"subnav-link" + (tab === "shares" ? " active" : "")}>Shared with us</Link>
       </nav>
       {tab === "team" && <TeamDetail teamId={me.team.id} me={me} skills={skills} />}
       {tab === "usage" && <UsageView endpoint={`/api/admin/teams/${me.team.id}/usage`} title={`${me.team.name}: usage`}
                                      lead="Runs and cost for the people in your team." />}
+      {tab === "tools" && <ManagedTools me={me} />}
+      {tab === "shares" && <SharedWithUs me={me} />}
     </main>
   );
 }
@@ -409,84 +417,7 @@ function UsageView({ endpoint, title, lead, compact }: { endpoint: string; title
   );
 }
 
-type ModelOpt = { id: string; label: string; input: number; output: number; note: string };
-type AdminTool = { id: string; name: string; mark: string; description: string; skills: string[]; connections: string[]; everyone: boolean; model: string; manifestModel: string; recommendedModel: string; overridden: boolean; effort: string };
-type ToolChange = { id: number; at: string; tool: string; field: string; from: string; to: string; user: { name: string; email: string } | null };
-
-function ToolsTab() {
-  const [data, setData] = useState<{ tools: AdminTool[]; modelOptions: ModelOpt[] } | null>(null);
-  const [hist, setHist] = useState<ToolChange[]>([]);
-  const [msg, setMsg] = useState("");
-  const load = useCallback(async () => {
-    const [d, h] = await Promise.all([api.get<{ tools: AdminTool[]; modelOptions: ModelOpt[] }>("/api/admin/tools"), api.get<ToolChange[]>("/api/admin/tools/history")]);
-    setData(d); setHist(h);
-  }, []);
-  useEffect(() => { load(); }, [load]);
-  if (!data) return <p className="muted">Loading…</p>;
-  const label = (id: string) => data.modelOptions.find((m) => m.id === id)?.label ?? id;
-  const optText = (m: ModelOpt, t: AdminTool) => `${m.label} · $${m.input} / $${m.output} per M tokens${m.id === t.recommendedModel ? " (recommended)" : ""}`;
-  return (
-    <div className="stack-24">
-      <div className="page-head">
-        <h1 className="h1">Tools and models</h1>
-        <p className="lead">A tool is one or more skills plus the connections they need. Pick which Claude model each tool runs on; the change applies from the next message.</p>
-      </div>
-      {msg && <div className="note note-info" role="status">{msg}</div>}
-      <div className="card table-wrap">
-        <table className="table">
-          <thead><tr><th>Tool</th><th>Skills</th><th>Connects to</th><th>Access</th><th>Model</th></tr></thead>
-          <tbody>
-            {data.tools.map((t) => (
-              <tr key={t.id}>
-                <td><div className="row-8"><span className="skill-mark on" aria-hidden="true">{t.mark}</span><span className="strong">{t.name}</span></div><div className="muted small tool-desc">{t.description}</div></td>
-                <td><div className="chips">{t.skills.map((s) => <span key={s} className="chip chip-purple">{s}</span>)}</div></td>
-                <td><div className="chips">{t.connections.length ? t.connections.map((c) => <span key={c} className="chip chip-grey">{c}</span>) : <span className="muted small">Knowledge base only</span>}</div></td>
-                <td>{t.everyone ? <span className="chip chip-success">Everyone</span> : <span className="muted small">By team</span>}</td>
-                <td className="model-cell">
-                  <label className="sr-only" htmlFor={`model-${t.id}`}>Model for {t.name}</label>
-                  <select id={`model-${t.id}`} className="input input-sm model-select" value={t.model} onChange={async (e) => {
-                    const next = e.target.value;
-                    if (!confirm(`Switch ${t.name} from ${label(t.model)} to ${label(next)}? It applies from the next message.`)) return;
-                    try { await api.put(`/api/admin/tools/${t.id}/model`, { model: next }); setMsg(`${t.name} now runs on ${label(next)}.`); await load(); }
-                    catch (x) { setMsg((x as Error).message); }
-                  }}>
-                    {data.modelOptions.map((m) => <option key={m.id} value={m.id}>{optText(m, t)}</option>)}
-                  </select>
-                  <div className="muted small">{t.model === t.recommendedModel ? "Using the recommended model" : `Recommended: ${label(t.recommendedModel)}`}</div>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      <div className="card pad">
-        <h2 className="h3">Models</h2>
-        <ul className="model-notes">{data.modelOptions.map((m) => <li key={m.id}><b>{m.label}</b> · ${m.input} / ${m.output} per M tokens. {m.note}</li>)}</ul>
-      </div>
-      <section className="stack-12">
-        <h2 className="h2">Change history</h2>
-        <div className="card table-wrap">
-          <table className="table">
-            <thead><tr><th>When</th><th>Who</th><th>Tool</th><th>Change</th></tr></thead>
-            <tbody>
-              {hist.length === 0 && <tr><td colSpan={4} className="muted">No changes yet. Every tool uses the model from its manifest.</td></tr>}
-              {hist.map((h) => (
-                <tr key={h.id}>
-                  <td className="muted nowrap">{new Date(h.at).toLocaleString()}</td>
-                  <td>{h.user ? <><div className="strong">{h.user.name}</div><div className="muted small">{h.user.email}</div></> : "—"}</td>
-                  <td>{h.tool}</td>
-                  <td>Model: {label(h.from)} → <b>{label(h.to)}</b></td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </section>
-    </div>
-  );
-}
-
-const ACTIONS = ["", "tool_model_changed", "kb_sites_import", "kb_saved", "kb_rejected", "kb_lookup", "run_started", "run_finished", "proposal_drafted", "proposal_posted", "proposal_discarded", "guard_blocked", "sign_in", "break_glass_sign_in", "access_requested", "access_decided", "user_added", "user_changed", "team_created", "team_changed", "team_deleted", "team_member_added", "team_member_removed", "keys_rotated", "jira_connected"];
+const ACTIONS = ["", "tool_model_changed", "tool_settings_changed", "tool_key_set", "tool_key_cleared", "tool_granted", "tool_ungranted", "tool_shared", "tool_share_decided", "tool_share_revoked", "tool_share_cap_set", "spend_cap_set", "cap_requested", "cap_request_decided", "claude_connected", "claude_disconnected", "tools_imported", "kb_sites_import", "kb_saved", "kb_rejected", "kb_lookup", "run_started", "run_finished", "proposal_drafted", "proposal_posted", "proposal_discarded", "guard_blocked", "sign_in", "break_glass_sign_in", "access_requested", "access_decided", "user_added", "user_changed", "team_created", "team_changed", "team_deleted", "team_member_added", "team_member_removed", "keys_rotated", "jira_connected"];
 
 function AuditTab({ skills }: { skills: Skill[] }) {
   const [rows, setRows] = useState<AuditRow[]>([]);

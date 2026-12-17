@@ -26,6 +26,8 @@ def env(tmp_path_factory):
     playbooks = tmp / "playbooks"
     (playbooks / "sonic").mkdir(parents=True)
     (playbooks / "sonic" / "SKILL.md").write_text("# sonic test playbook\n")
+    (playbooks / "qna").mkdir(parents=True)
+    (playbooks / "qna" / "SKILL.md").write_text("# qna test playbook\n")
     oncall = playbooks / "oncall"
     (oncall / "debug-oncall").mkdir(parents=True)
     (oncall / "debug-oncall" / "SKILL.md").write_text("# oncall test playbook\n")
@@ -92,18 +94,51 @@ def client_for(app):
     from fastapi.testclient import TestClient
     clients = []
 
-    def make(email, name=""):
+    def make(email, name="", claude=True):
+        """A signed-in client. With claude=True the user has connected Claude and every org-key tool has a key,
+        so runs have a credential (there is no fallback)."""
         c = TestClient(app)
         c.__enter__()
         clients.append(c)
         r = c.post("/auth/dev-login", json={"email": email, "name": name})
         assert r.status_code == 200, r.text
         with_csrf(c)
+        if claude:
+            ensure_tool_keys()
+            r = c.put("/api/me/claude", json={"token": TEST_USER_TOKEN})
+            assert r.status_code == 200, r.text
         return c
 
     yield make
     for c in clients:
         c.__exit__(None, None, None)
+
+
+TEST_USER_TOKEN = "sk-ant-oat01-" + "t" * 40
+TEST_ORG_KEY = "sk-ant-api03-" + "k" * 40
+
+
+def ensure_tool_keys():
+    """Give every tool without one a (fake) org key, written straight to the database."""
+    from platform_api.config import get_settings
+    from platform_api.db import SessionLocal, ToolRow, now
+    from platform_api.security import Vault
+    vault = Vault.from_settings(get_settings())
+    with SessionLocal() as db:
+        for row in db.query(ToolRow).filter(ToolRow.claude_key_enc.is_(None)):
+            row.claude_key_enc, row.claude_key_last4, row.updated_at = vault.seal(TEST_ORG_KEY), "kkkk", now()
+        db.commit()
+
+
+def current_tools(app):
+    """Published tools as the app sees them (from the database registry)."""
+    from fastapi.testclient import TestClient
+
+    from platform_api.db import SessionLocal
+    with TestClient(app):
+        pass
+    with SessionLocal() as db:
+        return app.state.registry.get(db)
 
 
 def new_user(db, email, name="", **kw):

@@ -54,8 +54,8 @@ const body = [
   new Paragraph({ heading: HeadingLevel.TITLE, children: [run("Unitool")] }),
   new Paragraph({ children: [run("Platform design and specification for company-wide launch", { size: 28, color: "555555" })], spacing: { after: 240 } }),
   ...table(["Field", "Value"], [
-    ["Document", "Unitool design and spec, version 1.3"],
-    ["Status", "Draft for review. Phases 0a, 0b (application side) and 1 implemented (section 14)"],
+    ["Document", "Unitool design and spec, version 1.4"],
+    ["Status", "Draft for review. Phases 0a, 0b (application side), 1 and 2 implemented (section 14)"],
     ["Owner", "Naman Indranil (Product, Uniware WMS)"],
     ["Reviewers", "Tech lead, DevOps, Information Security"],
     ["Last updated", "17 December 2026"],
@@ -490,6 +490,28 @@ const body = [
     ["Admin pages", "Users (team, role, pinned badge), Teams (tool matrix, rename, delete), team detail, My team and Team usage for team admins, by-chat usage without titles, the break-glass page"],
   ], [2600, W - 2600]),
   P("Decisions: new people land in Unassigned; super admins and team admins can move people (team admins only between Unassigned and their own team); roles became teams; break-glass built now. In this phase super admins decide which tools a team has; team admins gain tool decisions with team-owned tools in phase 2."),
+
+  H2("Phase 2: tools and spend"),
+  ...table(["Item", "What was built"], [
+    ["Tools in the database", "Tools, versions (manifest and every file), owning team, status. The tool files of each version are written once, read-only, under DATA_DIR/tool-files/<tool>/v<n>; runs record the version they used. A cached registry serves the API and workers and refreshes when a tool changes, with no restart"],
+    ["Import", "On first start the tools in tools/*.yaml become version 1 (migration 0005, checked on a copy of the pilot database: every chat and message kept). A server command publishes a new version from the files and keeps each tool's settings"],
+    ["Claude access", "Per tool: its own key, checked with Anthropic before it is saved, or each person's own Claude login (Connect Claude, a claude setup-token token). Runs get exactly one credential; the server's login and global keys are never used. A rejected credential is reported to the person with what to do"],
+    ["Caps and budgets", "Per person and per tool, monthly in India time. Spend is finished runs plus what queued and running runs reserved. Before a run Unitool reserves what is left (at most RUN_BUDGET_MAX_USD, default $3) under a row lock and starts Claude Code with --max-budget-usd. Refused before queueing when nothing is left; warning at 80%"],
+    ["Requests for more", "From the chat; the tool's admins grant (with an amount) or decline; personal caps can be set and reset; all audited"],
+    ["Tool settings", "Owning team's admins and super admins: default model, other models people may pick per chat, Claude access and key, caps, and grants to their own team or its members. Opening a tool to everyone is for super admins. Every change goes to the tool's history and the audit log"],
+    ["Sharing", "One admin of the owning team to one named admin of another team, who accepts or declines. Any admin of the receiving team then grants it to the team or to members and may lower the per-person cap for them. Revoking removes every grant made through the share; leaving the team removes the person's"],
+    ["Pages", "Tools (settings, key, caps with this month's spend, who can use it, shares, requests, history), Shared with us, Connect Claude on Connections, and in the chat: the model picker, what is left this month, the connect prompt and Ask for more"],
+  ], [2600, W - 2600]),
+  H2("Decisions made during phase 2"),
+  B("**Launch ownership:** Info Lookup is owned by Tech and open to everyone, on a key; CR solutioning is owned by Product and also granted to Tech; On-call debug is owned by Tech. Both run on each person's own Claude login."),
+  B("**Starting caps:** $5 per person and $40 per tool, per month, for every tool."),
+  B("**Credentials required everywhere,** including on a developer's machine: no fallback to the machine's Claude login, PLATFORM_ANTHROPIC_API_KEY or CLAUDE_CODE_OAUTH_TOKEN (both settings are removed)."),
+  B("**Sharing only from admin to admin;** super admins can still grant a tool to any team directly."),
+  H2("Differences from section 4 and still open"),
+  B("**Info Lookup has no key after the upgrade.** Nobody can use it until Tech's admins set one (or switch it to each person's own login)."),
+  B("**Personal tokens are checked for shape only,** not with a call to Anthropic; a token Claude rejects is flagged on the person's Connections page at their next run. The reminder a month before a token's one-year expiry is not built yet."),
+  B("**Connect Claude shows for everyone** on Connections, not only people with a user-login tool; the chat shows the prompt only where it is needed."),
+  B("**Costs come from Claude Code's report** at list prices. For user-login tools this is a measure of plan use, not money billed."),
 ];
 
 const doc = new Document({

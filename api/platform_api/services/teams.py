@@ -9,10 +9,11 @@ from __future__ import annotations
 from typing import Any
 
 from fastapi import HTTPException
+from sqlalchemy import delete as sql_delete
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from platform_api.db import UNASSIGNED_TEAM, AccessRequest, Team, TeamTool, User, audit
+from platform_api.db import UNASSIGNED_TEAM, AccessRequest, Team, TeamTool, ToolShare, User, UserSkill, audit
 from platform_api.policy import Action, require
 from platform_api.presenters import iso
 from platform_api.tools import Tool
@@ -33,6 +34,14 @@ def get_team(db: Session, team_id: int) -> Team:
     if team is None:
         raise HTTPException(404, "Team not found")
     return team
+
+
+def leaving(db: Session, user: User, old_team_id: int | None) -> None:
+    """Someone leaves a team: grants they had through that team's shares go with it."""
+    if old_team_id is None:
+        return
+    shares = select(ToolShare.id).where(ToolShare.to_team_id == old_team_id)
+    db.execute(sql_delete(UserSkill).where(UserSkill.user_id == user.id, UserSkill.share_id.in_(shares)))
 
 
 def team_out(t: Team, member_count: int) -> dict[str, Any]:
@@ -107,7 +116,8 @@ def update(db: Session, tools: dict[str, Tool], admin: User, team: Team, name: s
     if tool_ids is not None:
         new = _clean_tools(tool_ids, tools)
         changes["tools"] = new
-        team.tools = [TeamTool(team_id=team.id, tool_id=t) for t in new]
+        via = {g.tool_id: g.share_id for g in team.tools}     # keep grants that came through a share linked to it
+        team.tools = [TeamTool(team_id=team.id, tool_id=t, share_id=via.get(t)) for t in new]
     audit(db, "team_changed", user_id=admin.id, target=team.name, outcome="ok", **changes)
     db.commit()
     db.refresh(team)
@@ -123,6 +133,7 @@ def delete(db: Session, admin: User, team: Team) -> dict[str, Any]:
     unassigned = unassigned_team(db)
     moved = 0
     for u in db.scalars(select(User).where(User.team_id == team.id)):
+        leaving(db, u, team.id)
         u.team_id = unassigned.id
         if u.role == "team_admin":
             u.role = "member"
@@ -147,6 +158,7 @@ def add_member(db: Session, actor: User, team: Team, user_id: int) -> dict[str, 
         raise HTTPException(403, "That person is in another team. Ask a super admin to move them.")
     if user.role == "team_admin":
         user.role = "member"               # admin of their old team only
+    leaving(db, user, user.team_id)
     user.team_id = team.id
     audit(db, "team_member_added", user_id=actor.id, target=user.email, outcome="ok", team=team.name,
           from_team=from_team.name if from_team else None)
@@ -164,6 +176,7 @@ def remove_member(db: Session, actor: User, team: Team, user_id: int) -> dict[st
     if user.role == "team_admin" and not actor.is_super_admin:
         raise HTTPException(403, "Only a super admin can remove a team admin")
     unassigned = unassigned_team(db)
+    leaving(db, user, user.team_id)
     user.team_id = unassigned.id
     if user.role == "team_admin":
         user.role = "member"

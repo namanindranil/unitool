@@ -37,7 +37,7 @@ def test_team_admin_sees_and_staffs_only_their_team(client_for):
     assert lead.get(f"/api/admin/teams/{other['id']}").status_code == 403
     # pull someone from Unassigned, then send them back
     assert lead.post(f"/api/admin/teams/{ops['id']}/members", json={"userId": _uid(newbie)}).status_code == 200
-    assert newbie.get("/api/me").json()["skills"] == ["oncall", "qna"]
+    assert set(newbie.get("/api/me").json()["skills"]) == {"oncall", "qna"}
     assert lead.delete(f"/api/admin/teams/{ops['id']}/members/{_uid(newbie)}").status_code == 200
     assert newbie.get("/api/me").json()["team"]["name"] == "Unassigned"
     # cannot take people from another team, remove themselves, or touch other teams

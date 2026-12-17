@@ -15,6 +15,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
     create_engine,
     event,
     text,
@@ -50,10 +51,11 @@ class Team(Base):
 
 
 class TeamTool(Base):
-    """A tool every member of the team may use."""
+    """A grant: every member of the team may use the tool."""
     __tablename__ = "team_tools"
     team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), primary_key=True)
     tool_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    share_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # set when granted through a share
 
 
 class User(Base):
@@ -95,9 +97,99 @@ class BreakGlassAccount(Base):
 
 
 class UserSkill(Base):
+    """A grant: one person may use the tool."""
     __tablename__ = "user_skills"
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
     skill_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    share_id: Mapped[int | None] = mapped_column(Integer, nullable=True)   # set when granted through a share
+
+
+class ToolRow(Base):
+    """A tool: owned by one team, runs its current published version, with its Claude access, model and caps."""
+    __tablename__ = "tools"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)          # slug, e.g. "oncall"
+    name: Mapped[str] = mapped_column(String(80))
+    mark: Mapped[str] = mapped_column(String(4), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    owner_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
+    status: Mapped[str] = mapped_column(String(12), default="published")  # draft | published | archived
+    everyone: Mapped[bool] = mapped_column(Boolean, default=False)         # open to every signed-in user
+    claude_mode: Mapped[str] = mapped_column(String(12), default="org_key")   # org_key | user_login
+    claude_key_enc: Mapped[str | None] = mapped_column(Text, nullable=True)
+    claude_key_last4: Mapped[str] = mapped_column(String(8), default="")
+    claude_key_verified_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    default_model: Mapped[str] = mapped_column(String(60))
+    allowed_models: Mapped[list] = mapped_column(JSON, default=list)       # other models a chat may switch to
+    per_user_monthly_cap: Mapped[float] = mapped_column(Float, default=5.0)
+    tool_monthly_cap: Mapped[float] = mapped_column(Float, default=40.0)
+    current_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    owner_team: Mapped[Team] = relationship(lazy="selectin")
+
+
+class ToolVersion(Base):
+    """A frozen version of a tool: its manifest and every skill file. Never edited after it is published."""
+    __tablename__ = "tool_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tool_id: Mapped[str] = mapped_column(ForeignKey("tools.id", ondelete="CASCADE"), index=True)
+    number: Mapped[int] = mapped_column(Integer)
+    manifest: Mapped[dict] = mapped_column(JSON)           # skills, repos, connectors, tools, flags, prompts
+    files: Mapped[dict] = mapped_column(JSON)              # relative path -> text
+    created_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+    __table_args__ = (UniqueConstraint("tool_id", "number", name="uq_tool_versions_number"),)
+
+
+class ToolShare(Base):
+    """An admin of the owning team offers a tool to a named admin of another team, who accepts or declines."""
+    __tablename__ = "tool_shares"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tool_id: Mapped[str] = mapped_column(ForeignKey("tools.id", ondelete="CASCADE"), index=True)
+    from_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    to_user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    to_team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"))
+    status: Mapped[str] = mapped_column(String(12), default="pending")    # pending | accepted | declined | revoked
+    team_cap: Mapped[float | None] = mapped_column(Float, nullable=True)  # receiving admin may lower per-user cap
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class SpendCap(Base):
+    """A per-person monthly cap for one tool that overrides the tool's default."""
+    __tablename__ = "spend_caps"
+    tool_id: Mapped[str] = mapped_column(ForeignKey("tools.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    monthly_cap: Mapped[float] = mapped_column(Float)
+    set_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+
+
+class CapRequest(Base):
+    __tablename__ = "cap_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    tool_id: Mapped[str] = mapped_column(ForeignKey("tools.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    amount: Mapped[float] = mapped_column(Float)                        # the monthly cap asked for
+    reason: Mapped[str] = mapped_column(String(300), default="")
+    status: Mapped[str] = mapped_column(String(12), default="pending")  # pending | granted | declined
+    decided_by: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    user: Mapped[User] = relationship(lazy="selectin")
+
+
+class ClaudeLogin(Base):
+    """A user's own Claude login (a `claude setup-token` token), for tools that run on each user's login."""
+    __tablename__ = "claude_logins"
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    token_enc: Mapped[str] = mapped_column(Text)
+    token_last4: Mapped[str] = mapped_column(String(8), default="")
+    connected_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    last_error: Mapped[str] = mapped_column(String(300), default="")
 
 
 class AccessRequest(Base):
@@ -165,6 +257,7 @@ class Conversation(Base):
     # can be charged only its own share: {"session": id, "cost": .., "input": .., "output": .., "cacheRead": .., "cacheWrite": ..}
     session_totals: Mapped[dict] = mapped_column(JSON, default=dict)
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    model: Mapped[str] = mapped_column(String(60), default="")       # empty: the tool's default model
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -203,6 +296,10 @@ class Run(Base):
     worker_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
     heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    # Phase 2: which version ran, on whose Claude access, and the budget held for it while running
+    tool_version_id: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    claude_mode: Mapped[str] = mapped_column(String(12), default="")
+    budget_reserved_usd: Mapped[float] = mapped_column(Float, default=0.0)
 
     __table_args__ = (
         Index("ix_runs_status_created", "status", "created_at"),

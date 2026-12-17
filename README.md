@@ -32,6 +32,8 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 - [Configuration](#configuration)
 - [Adding or changing a tool](#adding-or-changing-a-tool)
 - [Project layout](#project-layout)
+- [Teams and roles](#teams-and-roles)
+- [Claude access, caps and sharing](#claude-access-caps-and-sharing)
 - [Tests](#tests)
 - [Going to production](#going-to-production)
 - [Known limits](#known-limits)
@@ -235,9 +237,8 @@ All settings come from `.env`; see `.env.example`.
 | `WORKERS` / `RUN_TIMEOUT_S` | Turns run in parallel inside the API process, and the per-turn timeout | `2` / `2400` |
 | `WORKERS_IN_API` | Run turns inside the API process. Off in staging and production, which run `platform_api.worker_main` | on locally |
 | `WORKER_SLOTS` | Turns run in parallel by each standalone worker process | `8` |
-| `RUN_ISOLATION` | `none`: runs use this machine's Claude login and config (pilot). `config`: each chat gets its own Claude config folder and only its tool's MCP servers; needs an org key or `CLAUDE_CODE_OAUTH_TOKEN`. Required outside local and test | `none` locally |
-| `PLATFORM_ANTHROPIC_API_KEY` | Org API key; empty means the logged-in Claude subscription | empty |
-| `CLAUDE_CODE_OAUTH_TOKEN` | Long-lived subscription token from `claude setup-token`, so runs don't fail when the `claude auth login` session expires (about monthly). Ignored when the org key is set | empty |
+| `RUN_ISOLATION` | `none`: runs use this machine's Claude config folder and MCP servers (local). `config`: each chat gets its own Claude config folder and only its tool's MCP servers. `container`: a locked-down container per turn. Required to be `config` or `container` outside local and test | `none` locally |
+| `RUN_BUDGET_MAX_USD` | The most one run may spend; also limited by what is left under the month's caps | `3` |
 
 Shared code clones are listed in `repos.yaml` (URL, branch, path, refresh interval).
 
@@ -274,7 +275,14 @@ proposals: [jira_comment]
 starter_prompts: [Example request]
 ```
 
-3. Restart, then give a role the tool under **Admin → Users and access**.
+3. Publish it: `cd api && .venv/bin/python -m platform_api.services.tool_import publish mytool`. This stores the
+   manifest and every file as the tool's next version (version 1 for a new tool, owned by Tech with an org key).
+   Running tools pick it up without a restart.
+4. Set it up under **Admin → Tools**: its Claude access (and key), models, caps and who can use it.
+
+Tools live in the database. `tools/*.yaml` and the playbooks are imported once, when the tools table is empty; after
+that, editing them changes nothing until you publish again. Publishing keeps the tool's owner, grants, Claude access,
+models and caps.
 
 Manifests in the older single-skill format (`entry`, `skill_dir`, `tools`) still load.
 
@@ -373,6 +381,26 @@ The suite covers:
   - Sessions last one hour.
   - Every use is shown to all super admins.
 
+## Claude access, caps and sharing
+
+- **Claude access, per tool.** A tool runs either on its own Anthropic key, shared by everyone who uses it, or on each
+  person's own Claude account. For their own account, people run `claude setup-token` and paste the token on the
+  Connections page. There is no fallback to this machine's login or to a global key, even locally: without the
+  credential, Unitool refuses the message and says what to do.
+- **At launch:** Info Lookup (Tech, open to everyone) runs on a key that Tech's admins set. CR solutioning (Product,
+  also granted to Tech) and On-call debug (Tech) run on each person's own account.
+- **Who manages a tool:** admins of the team that owns it, and super admins. They set the default model, the other
+  models people may pick per chat, Claude access and key, and the caps, and they choose who in their team gets it.
+  Keys are checked with Anthropic, stored encrypted and never shown again.
+- **Caps:** per person ($5 a month by default) and per tool ($40), resetting on the 1st, India time. Before each run
+  Unitool reserves what is left (at most `RUN_BUDGET_MAX_USD`) and starts Claude Code with that as a hard budget
+  (`--max-budget-usd`). People see what is left and a warning at 80%. When nothing is left they can ask for more
+  from the chat; the tool's admins grant or decline it on the Tools page.
+- **Sharing:** an admin of the owning team shares a tool with one named admin of another team. That admin accepts
+  it, then grants it to their whole team or to chosen members, and may lower the per-person cap for their team
+  (never raise it). Revoking the share removes every grant made through it, and people who leave that team lose it.
+- Every change is audited and listed in each tool's change history.
+
 ## Containers
 
 Three images, all non-root with pinned base images and hash-locked dependencies:
@@ -405,7 +433,7 @@ docker build -f docker/runner.Dockerfile -t unitool-runner:dev .
 docker compose --profile stack up -d --build      # API on http://localhost:8080
 ```
 
-`.env` needs `LAUNCHER_TOKEN` (32+ characters) and `CLAUDE_CODE_OAUTH_TOKEN` or `PLATFORM_ANTHROPIC_API_KEY`.
+`.env` needs `LAUNCHER_TOKEN` (32+ characters). Claude credentials are per tool or per person (see Claude access), not in `.env`.
 
 To test without calling Claude, build the test runner and point the stack at it:
 
@@ -443,7 +471,7 @@ Phase 0b's application side is done: images, a container per turn, the launcher 
 encryption, metrics, the load test and the runbooks. Its AWS side waits for DevOps: infrastructure, secrets and
 network access to the MySQL replicas, Unitrail and Kapture.
 
-- **Model:** set `PLATFORM_ANTHROPIC_API_KEY` (the org key). Runs stop using an individual's Claude subscription.
+- **Model:** each org-key tool's admins set its key from the Anthropic Console workspace for that tool.
 - **Jira reads:** replace the owner's Atlassian connector with a read-only service account.
 - **Hosting:** run on an EC2 instance in the company VPC, behind HTTPS and the VPN.
   - Set `BASE_URL=https://…`.

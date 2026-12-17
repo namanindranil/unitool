@@ -13,12 +13,13 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from platform_api import knowledge as kb
+from platform_api.config import Settings
 from platform_api.db import Audit, KbFact, KbNote, SessionLocal, User, audit, now
-from platform_api.deps import allowed, get_db, repos, tools
+from platform_api.deps import allowed, get_db, repos, settings
 from platform_api.policy import Action
 from platform_api.repos import Repo, refresh
 from platform_api.schemas import KbFactPatch, KbNotePatch
-from platform_api.tools import Tool
+from platform_api.tools import load_tools
 
 router = APIRouter(prefix="/api/admin/kb", tags=["knowledge"])
 admin_only = allowed(Action.ADMIN_KNOWLEDGE)
@@ -128,9 +129,12 @@ def recheck(admin: User = Depends(admin_only), db: Session = Depends(get_db),
 
 @router.post("/import-seed")
 def import_seed(admin: User = Depends(admin_only), db: Session = Depends(get_db),
-                all_tools: dict[str, Tool] = Depends(tools)) -> dict:
-    sonic = all_tools["sonic"].entry if "sonic" in all_tools else None
-    oncall = all_tools["oncall"].skill_dir if "oncall" in all_tools else None
+                s: Settings = Depends(settings)) -> dict:
+    """Seed notes come from the playbooks in the repository (the lessons log, RCA docs and domain map), the
+    latest copy, not from a tool's published version."""
+    repo_tools = load_tools(s)
+    sonic = repo_tools["sonic"].entry if "sonic" in repo_tools else None
+    oncall = repo_tools["oncall"].skill_dir if "oncall" in repo_tools else None
     counts = kb.import_seed(db, sonic, oncall)
     audit(db, "kb_seed_import", user_id=admin.id, outcome="ok", **counts)
     db.commit()

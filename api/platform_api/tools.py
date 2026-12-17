@@ -57,6 +57,17 @@ class Tool:
     recommended_model: str = ""
     everyone: bool = False          # available to every signed-in user
     knowledge: str = "readwrite"    # readwrite | read
+    # From the database (phase 2): ownership, Claude access, models, caps and the version that runs
+    owner_team_id: int = 0
+    owner_team: str = ""
+    status: str = "published"
+    claude_mode: str = "org_key"    # org_key | user_login
+    has_key: bool = False
+    allowed_models: tuple[str, ...] = ()
+    per_user_cap: float = 5.0
+    tool_cap: float = 40.0
+    version_id: int | None = None
+    version: int = 0
 
     # older names, used by the runner and the knowledge seed import
     @property
@@ -86,7 +97,10 @@ class Tool:
                 "skills": [s.name for s in self.skills], "repos": list(self.repos),
                 "connections": self.connection_names(), "starterPrompts": list(self.starter_prompts),
                 "available": self.available, "model": self.model, "effort": self.effort,
-                "recommendedModel": self.recommended_model, "everyone": self.everyone}
+                "recommendedModel": self.recommended_model, "everyone": self.everyone,
+                "ownerTeam": self.owner_team, "claudeMode": self.claude_mode,
+                "models": [self.model, *[m for m in self.allowed_models if m != self.model]],
+                "version": self.version}
 
 
 def _skills_from(m: dict, s: Settings) -> tuple[tuple[SkillRef, ...], Path]:
