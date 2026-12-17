@@ -63,6 +63,9 @@ class Settings:
     dev_login_private_networks: bool = False   # local Compose stack only: dev login from the Docker network
     enc_keys: dict = field(default_factory=dict)   # ENC_KEYS: local keyring {id: key}, newest first
     kms_key_id: str = ""            # AWS KMS key (ARN or alias) for stored credentials
+    metrics_token: str = ""         # bearer token for GET /metrics (required to scrape outside local)
+    db_pool_size: int = 20          # database connections kept per process
+    db_max_overflow: int = 10       # extra connections allowed under bursts
 
     @property
     def google_enabled(self) -> bool:
@@ -185,6 +188,9 @@ def get_settings() -> Settings:
         dev_login_private_networks=_bool("DEV_LOGIN_PRIVATE_NETWORKS"),
         enc_keys=keyring,
         kms_key_id=os.environ.get("KMS_KEY_ID", "").strip(),
+        metrics_token=os.environ.get("METRICS_TOKEN", ""),
+        db_pool_size=int(os.environ.get("DB_POOL_SIZE", "20")),
+        db_max_overflow=int(os.environ.get("DB_MAX_OVERFLOW", "10")),
     )
 
 

@@ -13,6 +13,7 @@ from platform_api import knowledge as kb
 from platform_api import policy
 from platform_api.config import get_settings
 from platform_api.db import SessionLocal, init_db
+from platform_api.metrics import MetricsMiddleware
 from platform_api.observability import RequestContextMiddleware, configure_logging, request_id_var
 from platform_api.ratelimit import RateLimitMiddleware, make_limiter
 from platform_api.repos import load_repos
@@ -45,7 +46,11 @@ log = logging.getLogger("platform.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     S.data_dir.mkdir(parents=True, exist_ok=True)
-    init_db(S.database_url, migrate=S.migrate_on_start)
+    # One request uses at most one database connection, so never run more request threads than the pool holds:
+    # under load, requests then wait their turn instead of timing out waiting for a connection.
+    import anyio.to_thread
+    anyio.to_thread.current_default_thread_limiter().total_tokens = S.db_pool_size + S.db_max_overflow
+    init_db(S.database_url, migrate=S.migrate_on_start, pool_size=S.db_pool_size, max_overflow=S.db_max_overflow)
     app.state.skills = load_tools(S)
     policy.EVERYONE.clear()
     policy.EVERYONE.update(t.id for t in app.state.skills.values() if t.everyone)
@@ -79,6 +84,7 @@ app.add_middleware(RateLimitMiddleware, limiter=LIMITER)
 app.add_middleware(SessionMiddleware, secret_key=S.secret_key, session_cookie="us_session", same_site="lax",
                    https_only=_HTTPS, max_age=S.session_hours * 3600)
 app.add_middleware(SecurityHeadersMiddleware, hsts=_HTTPS)
+app.add_middleware(MetricsMiddleware)
 app.add_middleware(RequestContextMiddleware)
 
 

@@ -171,3 +171,13 @@ def test_audit_rows_cannot_be_changed_on_postgres(app):
         with pytest.raises(Exception, match="append-only"):
             db.execute(text("DELETE FROM audit WHERE action = 'test_append_only'"))
         db.rollback()
+
+
+def test_signed_in_users_behind_one_address_are_limited_per_user_not_per_address():
+    from platform_api.ratelimit import DEFAULT_RULES, Limiter, MemoryCounter
+    lim = Limiter(MemoryCounter(), DEFAULT_RULES)
+    # 50 colleagues behind one office address, 20 reads each: nobody is refused
+    assert all(lim.check("GET", "/api/me", uid, "10.0.0.1") is None for uid in range(50) for _ in range(20))
+    # anonymous traffic from one address is still capped
+    hits = [lim.check("GET", "/api/me", None, "203.0.113.9") for _ in range(301)]
+    assert hits[-1] is not None and hits[-1][0].name == "anon-ip"

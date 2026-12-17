@@ -42,7 +42,11 @@ RUN useradd --uid 10001 --user-group --create-home --shell /usr/sbin/nologin uni
  && mkdir -p /data && chown unitool:unitool /data
 USER unitool
 ENV DATA_DIR=/data TOOLS_DIR=/app/tools PLAYBOOKS_DIR=/app/playbooks REPOS_FILE=/app/repos.yaml \
-    WEB_DIST=/app/web/dist PLATFORM_PYTHON=/usr/local/bin/python CLAUDE_BIN=claude
+    WEB_DIST=/app/web/dist PLATFORM_PYTHON=/usr/local/bin/python CLAUDE_BIN=claude \
+    WEB_CONCURRENCY=4 DB_POOL_SIZE=10 DB_MAX_OVERFLOW=5
+# WEB_CONCURRENCY API processes per container (uvicorn reads it), each with up to DB_POOL_SIZE + DB_MAX_OVERFLOW
+# database connections: 60 per API container with these defaults. Keep the sum over all containers and workers below
+# Postgres max_connections, or put RDS Proxy in front.
 EXPOSE 8000
 HEALTHCHECK --interval=15s --timeout=3s --start-period=20s --retries=3 \
   CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]

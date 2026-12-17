@@ -83,3 +83,26 @@ def test_unsafe_settings_refuse_to_start(env, overrides, problem):
     safe.validate()
     with pytest.raises(ConfigError, match=problem):
         replace(safe, **overrides).validate()
+
+
+def test_metrics_are_protected_and_report_routes_and_queue(client_for, app, monkeypatch):
+    from dataclasses import replace
+
+    from fastapi.testclient import TestClient
+
+    from platform_api.routers import health
+    c = client_for("metrics@unicommerce.com")
+    c.get("/api/me")
+    c.get("/api/conversations/does-not-exist")
+    r = c.get("/metrics")                                   # local, no token: this machine only
+    assert r.status_code == 200
+    text = r.text
+    assert 'unitool_http_requests_total{method="GET",route="/api/me",status="200"}' in text
+    assert 'route="/api/conversations/{cid}"' in text and "does-not-exist" not in text   # templates, never ids
+    assert 'unitool_runs{state="queued"}' in text and "unitool_database_up 1.0" in text
+    prod = replace(health.get_settings(), metrics_token="m" * 32, env="production")
+    monkeypatch.setattr(health, "get_settings", lambda: prod)
+    with TestClient(app) as anon:
+        assert anon.get("/metrics").status_code == 404
+        assert anon.get("/metrics", headers={"Authorization": "Bearer wrong"}).status_code == 404
+        assert anon.get("/metrics", headers={"Authorization": "Bearer " + "m" * 32}).status_code == 200

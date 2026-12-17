@@ -34,6 +34,7 @@ class Rule:
     methods: frozenset[str]          # empty: any method
     prefixes: tuple[str, ...]        # path prefixes the rule covers
     paths_end: tuple[str, ...] = ()  # optional suffixes, e.g. "/messages"
+    anonymous_only: bool = False     # only requests without a signed-in user
 
     def matches(self, method: str, path: str) -> bool:
         if self.methods and method not in self.methods:
@@ -44,14 +45,16 @@ class Rule:
 
 
 DEFAULT_RULES: tuple[Rule, ...] = (
-    # Sign-in attempts from one address.
-    Rule("auth", 20, 60, "ip", frozenset(), ("/auth/",)),
+    # Sign-in requests from one address. Generous: a whole office signs in from one NAT address at 9 am, and Google
+    # sign-in has no password to guess.
+    Rule("auth", 120, 60, "ip", frozenset(), ("/auth/",)),
     # Starting runs costs money: new chats and new messages.
     Rule("runs", 10, 60, "user", frozenset({"POST"}), ("/api/conversations",), ("/api/conversations", "/messages")),
     # Everything else a signed-in user does.
     Rule("api-user", 600, 60, "user", frozenset(), ("/api/",)),
-    # Anything from one address, signed in or not.
-    Rule("api-ip", 1200, 60, "ip", frozenset(), ("/api/", "/auth/")),
+    # Requests without a session, per address. Signed-in users are limited per user instead: many people share one
+    # office or VPN address, so an address limit on them would throttle everyone together.
+    Rule("anon-ip", 300, 60, "ip", frozenset(), ("/api/", "/auth/"), anonymous_only=True),
 )
 
 
@@ -129,6 +132,8 @@ class Limiter:
                 continue
             who = f"u{user_id}" if rule.by == "user" else f"ip{ip}"
             if rule.by == "user" and user_id is None:
+                continue
+            if rule.anonymous_only and user_id is not None:
                 continue
             try:
                 count = self.counter.hit(f"{rule.name}:{who}", rule.window_s)
