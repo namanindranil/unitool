@@ -23,7 +23,20 @@ type ManagedTool = {
   status: string; hasDraft: boolean; kind: string;
 };
 type CapReq = { id: number; amount: number; reason: string; createdAt: string; current: number; user: Person };
-type Target = Person & { team: { id: number; name: string } };
+type TeamTarget = {
+  id: number; name: string; access: "owner" | "granted" | "shared" | "pending" | "none"; peopleWithAccess: number;
+  admins: Person[]; shareWith: Person | null; canShare: boolean;
+};
+const ACCESS_LABEL: Record<TeamTarget["access"], string> = {
+  owner: "owns it", granted: "has it", shared: "has it (shared)", pending: "share waiting", none: "doesn't have it",
+};
+function targetLabel(t: TeamTarget): string {
+  let s = `${t.name}: ${ACCESS_LABEL[t.access]}`;
+  if (t.access === "pending" && t.shareWith) s += ` for ${t.shareWith.name}`;
+  if (t.access === "none" && t.peopleWithAccess) s += `, but ${t.peopleWithAccess} ${t.peopleWithAccess === 1 ? "person has" : "people have"} it`;
+  if (t.access === "none" && !t.admins.length) s += " (no team admin yet)";
+  return s;
+}
 type Incoming = ShareT & { teamGranted: boolean; people: Person[]; members: Person[] };
 
 const FIELD_LABEL: Record<string, string> = {
@@ -65,8 +78,9 @@ function ToolCard({ tool, me, models, reload }: { tool: ManagedTool; me: Me; mod
   const [key, setKey] = useState("");
   const [busy, setBusy] = useState(false);
   const [reqs, setReqs] = useState<CapReq[]>([]);
-  const [targets, setTargets] = useState<Target[] | null>(null);
+  const [targets, setTargets] = useState<TeamTarget[] | null>(null);
   const [shareTo, setShareTo] = useState("");
+  const [shareAdmin, setShareAdmin] = useState("");
   const loadReqs = useCallback(async () => setReqs(await api.get(`/api/tools/${tool.id}/cap-requests`)), [tool.id]);
   useEffect(() => { loadReqs(); }, [loadReqs]);
   useEffect(() => { setPerUser(String(tool.perUserCap)); setToolCap(String(tool.toolCap)); }, [tool.perUserCap, tool.toolCap]);
@@ -195,7 +209,7 @@ function ToolCard({ tool, me, models, reload }: { tool: ManagedTool; me: Me; mod
 
       <div className="stack-8">
         <h3 className="h3">Shared with other teams</h3>
-        <p className="muted small">Share with one admin of another team. They accept it, then decide who in their team gets it, and can lower the per-person cap for their team.</p>
+        <p className="muted small">Share with another team. Its admin accepts it, then decides who in the team gets it, and can lower the per-person cap for them. A team needs a team admin to receive a share.</p>
         {tool.shares.length > 0 && (
           <div className="table-wrap"><table className="table">
             <thead><tr><th>Team</th><th>Admin</th><th>Status</th><th>Their cap</th><th /></tr></thead>
@@ -215,13 +229,33 @@ function ToolCard({ tool, me, models, reload }: { tool: ManagedTool; me: Me; mod
         {targets === null
           ? <div><button className="btn btn-secondary btn-sm" onClick={async () => setTargets(await api.get(`/api/tools/${tool.id}/share-targets`))}>Share with another team</button></div>
           : (
-            <form className="row-8" onSubmit={(e) => { e.preventDefault(); act(() => api.post(`/api/tools/${tool.id}/shares`, { toUserId: Number(shareTo) }), "Shared. It waits for them to accept.").then(() => { setTargets(null); setShareTo(""); }); }}>
-              <label className="sr-only" htmlFor={`share-${tool.id}`}>Admin to share with</label>
-              <select id={`share-${tool.id}`} className="input grow" required value={shareTo} onChange={(e) => setShareTo(e.target.value)}>
-                <option value="">Choose an admin of another team</option>
-                {targets.map((p) => <option key={p.id} value={p.id}>{p.team.name}: {p.name} ({p.email})</option>)}
+            <form className="row-8 wrap" onSubmit={(e) => {
+              e.preventDefault();
+              const team = targets.find((x) => String(x.id) === shareTo);
+              const body = team && team.admins.length > 1 ? { toUserId: Number(shareAdmin) } : { toTeamId: Number(shareTo) };
+              act(() => api.post(`/api/tools/${tool.id}/shares`, body), `Shared with ${team?.name}. It waits for their admin to accept.`)
+                .then(() => { setTargets(null); setShareTo(""); setShareAdmin(""); });
+            }}>
+              <label className="sr-only" htmlFor={`share-${tool.id}`}>Team to share with</label>
+              <select id={`share-${tool.id}`} className="input grow" required value={shareTo} onChange={(e) => { setShareTo(e.target.value); setShareAdmin(""); }}>
+                <option value="">Choose a team</option>
+                {targets.map((x) => <option key={x.id} value={x.id} disabled={!x.canShare}>{targetLabel(x)}</option>)}
               </select>
-              <button className="btn btn-primary" type="submit" disabled={busy || !shareTo}>Share</button>
+              {(() => {
+                const team = targets.find((x) => String(x.id) === shareTo);
+                if (!team) return null;
+                if (team.admins.length > 1) return (
+                  <>
+                    <label className="sr-only" htmlFor={`share-admin-${tool.id}`}>Admin who receives it</label>
+                    <select id={`share-admin-${tool.id}`} className="input" required value={shareAdmin} onChange={(e) => setShareAdmin(e.target.value)}>
+                      <option value="">Which of {team.name}'s admins?</option>
+                      {team.admins.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                    </select>
+                  </>
+                );
+                return <span className="muted small">Goes to {team.admins[0]?.name}, {team.name}'s admin</span>;
+              })()}
+              <button className="btn btn-primary" type="submit" disabled={busy || !shareTo || (targets.find((x) => String(x.id) === shareTo)?.admins.length ?? 0) > 1 && !shareAdmin}>Share</button>
               <button className="btn btn-text" type="button" onClick={() => setTargets(null)}>Cancel</button>
             </form>
           )}

@@ -102,7 +102,8 @@ class GrantIn(BaseModel):
 
 
 class ShareIn(BaseModel):
-    toUserId: int
+    toTeamId: int | None = None            # the team; its only admin receives it
+    toUserId: int | None = None            # or the chosen admin, when the team has several
 
 
 class ShareDecisionIn(BaseModel):

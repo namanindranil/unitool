@@ -105,7 +105,9 @@ def share_targets(tool_id: str, user: User = Depends(current_user), db: Session 
 @router.post("/tools/{tool_id}/shares")
 def share(tool_id: str, body: ShareIn, user: User = Depends(current_user), db: Session = Depends(get_db),
           all_tools: dict[str, Tool] = Depends(tools)) -> dict:
-    return tool_admin.share(db, user, managed(tool_id, user, all_tools, db), body.toUserId)
+    if body.toUserId is None and body.toTeamId is None:
+        raise HTTPException(400, "Choose a team")
+    return tool_admin.share(db, user, managed(tool_id, user, all_tools, db), body.toUserId, body.toTeamId)
 
 
 @router.delete("/tools/{tool_id}/shares/{share_id}")
