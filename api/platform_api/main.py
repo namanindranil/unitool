@@ -45,16 +45,20 @@ from platform_api.db import (
     init_db,
     now,
 )
+from platform_api.observability import RequestContextMiddleware, configure_logging, request_id_var
 from platform_api.rbac import allowed_skill_ids, current_user, get_db, require_admin, require_skill
 from platform_api.repos import load_repos
 from platform_api.repos import status as repo_status
+from platform_api.routers import health
 from platform_api.runner import title_from
 from platform_api.security import Vault
 from platform_api.tools import MODEL_IDS, MODEL_OPTIONS, load_tools
 from platform_api.worker import RUN_TOKENS, Worker
 
-logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
 S = get_settings()
+S.validate()
+configure_logging(S.log_level, S.log_format)
+log = logging.getLogger("platform.api")
 
 
 @asynccontextmanager
@@ -87,7 +91,20 @@ def _recover_interrupted_runs() -> None:
 app = FastAPI(title="Unitool", lifespan=lifespan)
 app.add_middleware(SessionMiddleware, secret_key=S.secret_key, session_cookie="us_session", same_site="lax",
                    https_only=S.base_url.startswith("https"), max_age=7 * 24 * 3600)
+app.include_router(health.router)
 app.include_router(auth_router)
+# Added last so it is the outermost layer: every request, including errors, gets a request ID and an access log.
+app.add_middleware(RequestContextMiddleware)
+
+
+@app.exception_handler(Exception)
+async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
+    """Log the full error once, with the request ID, and give the user only the ID to quote."""
+    # Starlette runs this handler outside RequestContextMiddleware, so read the ID it stored on the request.
+    rid = getattr(request.state, "request_id", None) or request_id_var.get()
+    log.error("unhandled error on %s %s", request.method, request.url.path, exc_info=exc, extra={"request_id": rid})
+    return JSONResponse({"detail": "Something went wrong on our side. Quote this ID if you report it.",
+                         "requestId": rid}, status_code=500, headers={"X-Request-ID": rid})
 
 
 # ---------- helpers ----------
