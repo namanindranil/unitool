@@ -1,0 +1,5 @@
+# Reviewed false positives (gitleaks fingerprints). Add an entry only after checking the match is not a secret.
+# api/tests/test_platform.py: fake token in a test fixture
+f5ec6b3ccb2a810b33ce902a1d02a5a54cefd83be2a1b58561eea4c12a24e698:api/tests/test_platform.py:generic-api-key:98
+# playbooks/oncall/production-server-debug/rca/2026-08-10-urbanclap-packer-scan-item-latency.md: Kubernetes pod names in an RCA note
+f5ec6b3ccb2a810b33ce902a1d02a5a54cefd83be2a1b58561eea4c12a24e698:playbooks/oncall/production-server-debug/rca/2026-08-10-urbanclap-packer-scan-item-latency.md:generic-api-key:42
