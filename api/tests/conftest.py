@@ -56,6 +56,16 @@ def app(env):
     return fastapi_app
 
 
+@pytest.fixture(autouse=True)
+def fresh_rate_limits(request):
+    """Each test starts with empty rate-limit counters (all test clients share one address)."""
+    if "app" in request.fixturenames or "client_for" in request.fixturenames:
+        from platform_api.main import LIMITER
+        from platform_api.ratelimit import MemoryCounter
+        LIMITER.counter = MemoryCounter()
+    yield
+
+
 @pytest.fixture
 def client_for(app):
     from fastapi.testclient import TestClient
@@ -67,11 +77,22 @@ def client_for(app):
         clients.append(c)
         r = c.post("/auth/dev-login", json={"email": email, "name": name})
         assert r.status_code == 200, r.text
+        with_csrf(c)
         return c
 
     yield make
     for c in clients:
         c.__exit__(None, None, None)
+
+
+def with_csrf(c):
+    """Send the CSRF token from the us_csrf cookie on every request, as the web app does."""
+    def add_token(request):
+        token = c.cookies.get("us_csrf")
+        if token:
+            request.headers["X-CSRF-Token"] = token
+    c.event_hooks["request"] = [add_token]
+    return c
 
 
 def wait_run(client, cid, timeout=20):

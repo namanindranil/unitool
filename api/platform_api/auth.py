@@ -1,6 +1,8 @@
 """Google sign-in (OpenID Connect), restricted to one Workspace domain, plus a localhost-only dev login."""
 from __future__ import annotations
 
+import time
+
 from authlib.integrations.starlette_client import OAuth, OAuthError
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
@@ -11,6 +13,7 @@ from sqlalchemy.orm import Session
 from platform_api.config import get_settings
 from platform_api.db import User, audit, now
 from platform_api.rbac import get_db
+from platform_api.web_security import ensure_csrf
 
 router = APIRouter()
 oauth = OAuth()
@@ -53,6 +56,8 @@ def sign_in(db: Session, request: Request, email: str, name: str, picture: str =
     db.commit()
     request.session.clear()
     request.session["uid"] = user.id
+    request.session["iat"] = int(time.time())      # absolute expiry: see rbac.current_user
+    ensure_csrf(request.session)
     return user
 
 
@@ -92,7 +97,9 @@ class DevLogin(BaseModel):
 def dev_login(body: DevLogin, request: Request, db: Session = Depends(get_db)):
     s = get_settings()
     host = request.client.host if request.client else ""
-    if not s.dev_login or host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+    # Dev login exists only in local and test environments (settings refuse DEV_LOGIN elsewhere), and only for
+    # requests from this machine.
+    if not s.dev_login or s.env not in ("local", "test") or host not in ("127.0.0.1", "::1", "localhost", "testclient"):
         raise HTTPException(404, "Not found")
     user = sign_in(db, request, body.email, body.name, method="dev")
     return {"ok": True, "id": user.id}

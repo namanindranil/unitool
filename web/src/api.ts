@@ -29,15 +29,27 @@ export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }
 }
 
+/** The server's CSRF token, from the readable us_csrf cookie. Sent back on every state-changing request. */
+function csrfToken(): string {
+  const m = document.cookie.match(/(?:^|;\s*)us_csrf=([^;]+)/);
+  return m ? decodeURIComponent(m[1]) : "";
+}
+
 async function req<T>(method: string, path: string, body?: unknown): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (method !== "GET") headers["X-CSRF-Token"] = csrfToken();
   const r = await fetch(path, {
-    method, credentials: "same-origin",
-    headers: body !== undefined ? { "Content-Type": "application/json" } : undefined,
+    method, credentials: "same-origin", headers,
     body: body !== undefined ? JSON.stringify(body) : undefined,
   });
   if (!r.ok) {
     let msg = r.statusText;
-    try { const j = await r.json(); msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail); } catch { /* not json */ }
+    try {
+      const j = await r.json();
+      msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail);
+      if (j.requestId) msg += ` (reference ${j.requestId})`;
+    } catch { /* not json */ }
     throw new ApiError(r.status, msg);
   }
   return r.json() as Promise<T>;

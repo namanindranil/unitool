@@ -1,9 +1,12 @@
 """Who may use which skill. Admins: every skill. Others: their role's skills plus per-user grants."""
 from __future__ import annotations
 
+import time
+
 from fastapi import Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
+from platform_api.config import get_settings
 from platform_api.db import SessionLocal, User, now
 
 
@@ -28,9 +31,19 @@ def allowed_skill_ids(user: User, all_ids: list[str]) -> list[str]:
 
 
 def current_user(request: Request, db: Session = Depends(get_db)) -> User:
+    """The signed-in user, re-checked against the database on every request.
+
+    Sessions expire a fixed number of hours after sign-in (SESSION_HOURS), however active the user is, so someone
+    removed from Google Workspace cannot keep using an old session. A disabled user loses access immediately.
+    """
     uid = request.session.get("uid")
+    issued = request.session.get("iat")
+    if uid and (not isinstance(issued, int) or time.time() - issued > get_settings().session_hours * 3600):
+        request.session.clear()
+        raise HTTPException(401, "Your session has expired. Sign in again.")
     user = db.get(User, uid) if uid else None
     if user is None or user.disabled:
+        request.session.clear()
         raise HTTPException(401, "Sign in required")
     if user.last_seen_at is None or (now() - _aware(user.last_seen_at)).total_seconds() > 300:
         user.last_seen_at = now()

@@ -46,6 +46,7 @@ from platform_api.db import (
     now,
 )
 from platform_api.observability import RequestContextMiddleware, configure_logging, request_id_var
+from platform_api.ratelimit import RateLimitMiddleware, make_limiter
 from platform_api.rbac import allowed_skill_ids, current_user, get_db, require_admin, require_skill
 from platform_api.repos import load_repos
 from platform_api.repos import status as repo_status
@@ -53,6 +54,7 @@ from platform_api.routers import health
 from platform_api.runner import title_from
 from platform_api.security import Vault
 from platform_api.tools import MODEL_IDS, MODEL_OPTIONS, load_tools
+from platform_api.web_security import CsrfMiddleware, SecurityHeadersMiddleware, file_response_headers
 from platform_api.worker import RUN_TOKENS, Worker
 
 S = get_settings()
@@ -89,8 +91,16 @@ def _recover_interrupted_runs() -> None:
 
 
 app = FastAPI(title="Unitool", lifespan=lifespan)
+_HTTPS = S.base_url.startswith("https://")
+LIMITER = make_limiter(S.redis_url)
+app.state.limiter = LIMITER
+# Middleware runs outermost-last-added. From the outside in: request ID and access log, security headers, session
+# cookie, rate limits (need the session to count per user), CSRF check (needs the session token).
+app.add_middleware(CsrfMiddleware, secure=_HTTPS)
+app.add_middleware(RateLimitMiddleware, limiter=LIMITER)
 app.add_middleware(SessionMiddleware, secret_key=S.secret_key, session_cookie="us_session", same_site="lax",
-                   https_only=S.base_url.startswith("https"), max_age=7 * 24 * 3600)
+                   https_only=_HTTPS, max_age=S.session_hours * 3600)
+app.add_middleware(SecurityHeadersMiddleware, hsts=_HTTPS)
 app.include_router(health.router)
 app.include_router(auth_router)
 # Added last so it is the outermost layer: every request, including errors, gets a request ID and an access log.
@@ -320,9 +330,8 @@ def get_file(cid: str, name: str, download: bool = False, user: User = Depends(c
     path = S.data_dir / "conversations" / cid / "out" / name
     if not path.is_file():
         raise HTTPException(404, "File not found")
-    media = "text/markdown; charset=utf-8" if path.suffix == ".md" else None
-    return FileResponse(path, media_type=media, filename=name if download else None,
-                        content_disposition_type="attachment" if download else "inline")
+    media, disposition, headers = file_response_headers(path, download)
+    return FileResponse(path, media_type=media, filename=name, content_disposition_type=disposition, headers=headers)
 
 
 @app.delete("/api/conversations/{cid}")
@@ -729,9 +738,11 @@ class KbProposeIn(BaseModel):
 
 
 def _run_ctx(request: Request) -> kb.RunCtx:
-    host = request.client.host if request.client else ""
+    """Internal calls are authorised by the per-run token alone. It is random, lives only while its run is live,
+    and is never sent to a browser, so the caller's network address adds nothing (and is meaningless behind a
+    load balancer)."""
     ctx = RUN_TOKENS.get(request.headers.get("X-Run-Token", ""))
-    if ctx is None or host not in ("127.0.0.1", "::1", "localhost", "testclient"):
+    if ctx is None:
         raise HTTPException(403, "Not a live skill run")
     return ctx
 
