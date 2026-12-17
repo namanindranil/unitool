@@ -1,19 +1,40 @@
+# Minor and patch updates arrive grouped, one pull request per ecosystem; major versions get their own.
+# Python: Dependabot regenerates requirements*.txt with pip-compile, which drops uv's cross-version markers. Before
+# merging a pip update, re-lock on its branch with `make lock` (uv) and push, or apply the bump in a normal PR.
 version: 2
 updates:
   - package-ecosystem: pip
     directory: /api
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
   - package-ecosystem: npm
     directory: /web
     schedule: { interval: weekly }
     open-pull-requests-limit: 5
+    groups:
+      web-minor-and-patch:
+        update-types: [minor, patch]
+      react:
+        patterns: ["react", "react-dom", "@types/react", "@types/react-dom"]
+      vite:
+        patterns: ["vite", "@vitejs/*"]
   - package-ecosystem: github-actions
     directory: /
     schedule: { interval: monthly }
+    groups:
+      actions:
+        patterns: ["*"]
+  # Base images (Python, Node, Docker CLI) for the app, runner and launcher images.
   - package-ecosystem: docker
     directory: /docker
     schedule: { interval: weekly }
+  # Claude Code and the connectors baked into the images.
   - package-ecosystem: npm
     directory: /docker/node-tools
     schedule: { interval: weekly }
+    groups:
+      node-tools-minor-and-patch:
+        update-types: [minor, patch]

@@ -25,7 +25,7 @@ async def _status(username: str, password: str) -> dict:
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         res = await session.call_tool("kapture_status", {})
-        text = " ".join(getattr(c, "text", "") for c in res.content)
+        text = " ".join(getattr(c, "text", "") for c in getattr(res, "content", None) or [])
         return json.loads(text) if text.strip().startswith("{") else {"auth": {"ok": False, "error": text[:300]}}
 
 
