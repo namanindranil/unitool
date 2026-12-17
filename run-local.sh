@@ -14,4 +14,4 @@ export PLATFORM_PYTHON="$PWD/$VENV/bin/python"
 export SSL_CERT_FILE="${SSL_CERT_FILE:-$($VENV/bin/python -m certifi)}"
 if [[ ! -f web/dist/index.html ]]; then (cd web && npm install --no-audit --no-fund && npm run build); fi
 cd api
-exec caffeinate -i "$PLATFORM_PYTHON" -m uvicorn platform_api.main:app --host 127.0.0.1 --port "${PORT:-8000}"
+exec caffeinate -i "$PLATFORM_PYTHON" -m uvicorn platform_api.main:app --host 127.0.0.1 --port "${PORT:-8000}" --no-access-log

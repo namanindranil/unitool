@@ -3,6 +3,7 @@ the credentials registered on the host machine are never passed to a run."""
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -44,12 +45,11 @@ async def _status(username: str, password: str) -> dict:
     cfg = server_config_for(username, password)
     keep = {k: os.environ[k] for k in ("PATH", "HOME", "USER", "TMPDIR", "LANG") if k in os.environ}
     params = StdioServerParameters(command=cfg["command"], args=cfg.get("args", []), env={**keep, **cfg["env"]})
-    async with stdio_client(params) as (read, write):
-        async with ClientSession(read, write) as session:
-            await session.initialize()
-            res = await session.call_tool("kapture_status", {})
-            text = " ".join(getattr(c, "text", "") for c in res.content)
-            return json.loads(text) if text.strip().startswith("{") else {"auth": {"ok": False, "error": text[:300]}}
+    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+        await session.initialize()
+        res = await session.call_tool("kapture_status", {})
+        text = " ".join(getattr(c, "text", "") for c in res.content)
+        return json.loads(text) if text.strip().startswith("{") else {"auth": {"ok": False, "error": text[:300]}}
 
 
 def verify(username: str, password: str, timeout_s: int = 90) -> dict:
@@ -62,8 +62,6 @@ def verify(username: str, password: str, timeout_s: int = 90) -> dict:
     if auth.get("ok"):
         return {"name": auth.get("name") or username}
     reason = str(auth.get("error") or "login failed")
-    try:
+    with contextlib.suppress(ValueError, AttributeError):
         reason = json.loads(reason).get("reason", reason)
-    except (ValueError, AttributeError):
-        pass
     raise ValueError(f"Kapture rejected that login: {reason[:200]}")

@@ -5,7 +5,7 @@ from tests.conftest import wait_run
 
 
 def last_call(env):
-    return [json.loads(l) for l in Path(env / "argv.jsonl").read_text().splitlines()][-1]
+    return [json.loads(line) for line in Path(env / "argv.jsonl").read_text().splitlines()][-1]
 
 
 def test_server_config_uses_user_login_never_host(env, app):
@@ -16,9 +16,9 @@ def test_server_config_uses_user_login_never_host(env, app):
 
 
 def test_connect_kapture_stores_encrypted(client_for, monkeypatch):
-    import platform_api.main as m
+    from platform_api import kapture as kapture_mod
     from platform_api.db import KaptureCredential, SessionLocal
-    monkeypatch.setattr(m.kapture_api, "verify", lambda u, p: {"name": "Test Person"} if p == "good-pass" else (_ for _ in ()).throw(ValueError("Kapture rejected that login: The Username or Password you entered is incorrect.")))
+    monkeypatch.setattr(kapture_mod, "verify", lambda u, p: {"name": "Test Person"} if p == "good-pass" else (_ for _ in ()).throw(ValueError("Kapture rejected that login: The Username or Password you entered is incorrect.")))
     c = client_for("kap@unicommerce.com", "Kap")
     bad = c.put("/api/me/kapture", json={"username": "kap@unicommerce.com", "password": "nope"})
     assert bad.status_code == 400 and "incorrect" in bad.json()["detail"]
@@ -29,8 +29,8 @@ def test_connect_kapture_stores_encrypted(client_for, monkeypatch):
     db = SessionLocal()
     row = db.get(KaptureCredential, me["id"])
     assert row.password_enc != "good-pass" and "good-pass" not in row.password_enc
-    from platform_api.security import Vault
     from platform_api.config import get_settings
+    from platform_api.security import Vault
     assert Vault(get_settings().enc_key).open(row.password_enc) == "good-pass"
     db.close()
     assert c.delete("/api/me/kapture").json()["connected"] is False
@@ -50,8 +50,8 @@ def test_oncall_run_without_kapture_gets_notice_and_no_server(client_for, env):
 
 
 def test_oncall_run_with_kapture_uses_the_users_login(client_for, env, monkeypatch):
-    import platform_api.main as m
-    monkeypatch.setattr(m.kapture_api, "verify", lambda u, p: {"name": "Boss"})
+    from platform_api import kapture as kapture_mod
+    monkeypatch.setattr(kapture_mod, "verify", lambda u, p: {"name": "Boss"})
     admin = client_for("boss@unicommerce.com")
     assert admin.put("/api/me/kapture", json={"username": "boss@unicommerce.com", "password": "boss-pass"}).status_code == 200
     cid = admin.post("/api/conversations", json={"skillId": "oncall", "text": "Debug UC2"}).json()["id"]

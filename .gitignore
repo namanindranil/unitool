@@ -8,3 +8,8 @@ web/dist/
 .DS_Store
 data/
 *.tsbuildinfo
+.coverage
+coverage.xml
+.mypy_cache/
+.ruff_cache/
+.pytest_cache/

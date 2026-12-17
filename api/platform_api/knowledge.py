@@ -262,27 +262,55 @@ def _ticket_type(ref: str) -> str:
     return "kapture" if ref.startswith("UC") else "jira"
 
 
-# ---------- search (SQLite FTS5; LIKE fallback elsewhere) ----------
+# ---------- search: SQLite FTS5 (pilot, tests) or Postgres full-text (kb_search, from migration 0002) ----------
 
 def _is_sqlite(db: Session) -> bool:
     return db.get_bind().dialect.name == "sqlite"
 
 
 def ensure_index(db: Session) -> None:
+    """Create the SQLite FTS table if needed, and rebuild the index when it is empty but notes exist (for example
+    right after copying a database to Postgres)."""
     if _is_sqlite(db):
         db.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(slug UNINDEXED, title, content, "
                         "tokenize='unicode61 tokenchars ''_-''')"))
         db.commit()
+    count_sql = "SELECT count(*) FROM kb_fts" if _is_sqlite(db) else "SELECT count(*) FROM kb_search"
+    indexed = db.execute(text(count_sql)).scalar() or 0
+    if not indexed and db.scalar(select(func.count()).select_from(KbNote)):
+        reindex_all(db)
+
+
+def reindex_all(db: Session) -> int:
+    notes = db.scalars(select(KbNote)).all()
+    for n in notes:
+        index_note(db, n)
+    db.commit()
+    return len(notes)
 
 
 def index_note(db: Session, note: KbNote) -> None:
-    if not _is_sqlite(db):
-        return
     facts = " ".join(f.text + " " + f.source_ref + " " + f.anchor for f in db.scalars(
         select(KbFact).where(KbFact.note_id == note.id, KbFact.status.in_(["active", "stale"]))))
-    db.execute(text("DELETE FROM kb_fts WHERE slug = :s"), {"s": note.slug})
-    db.execute(text("INSERT INTO kb_fts(slug, title, content) VALUES (:s, :t, :c)"),
-               {"s": note.slug, "t": note.title, "c": f"{note.summary} {note.body[:40000 if note.type == 'doc' else 4000]} {facts}"})
+    params = {"s": note.slug, "t": note.title,
+              "c": f"{note.summary} {note.body[:40000 if note.type == 'doc' else 4000]} {facts}"}
+    if _is_sqlite(db):
+        db.execute(text("DELETE FROM kb_fts WHERE slug = :s"), {"s": note.slug})
+        db.execute(text("INSERT INTO kb_fts(slug, title, content) VALUES (:s, :t, :c)"), params)
+    else:
+        db.execute(text("INSERT INTO kb_search (slug, title, content) VALUES (:s, :t, :c) "
+                        "ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content"), params)
+
+
+# Postgres queries are fixed text with bound parameters only. Rank weights are for D, C, B, A: the title (A) counts
+# five times the body (B), as bm25(0, 5, 1) does on SQLite.
+# Any word matches: websearch_to_tsquery reads "a or b or c" and never fails on odd input.
+_PG_SEARCH = ("SELECT slug FROM kb_search, websearch_to_tsquery('simple', :q) AS q WHERE tsv @@ q "
+              "ORDER BY ts_rank('{0.1, 0.2, 0.2, 1.0}'::float4[], tsv, q) DESC LIMIT :n")
+# Every word as a prefix, all required, with a highlighted snippet.
+_PG_ADMIN_SEARCH = ("SELECT slug, ts_headline('simple', content, q, :opts) FROM kb_search, "
+                    "to_tsquery('simple', :p) AS q WHERE tsv @@ q "
+                    "ORDER BY ts_rank('{0.1, 0.2, 0.2, 1.0}'::float4[], tsv, q) DESC LIMIT :n")
 
 
 def search(db: Session, query: str, limit: int = 5, types: list[str] | None = None) -> list[KbNote]:
@@ -297,8 +325,10 @@ def search(db: Session, query: str, limit: int = 5, types: list[str] | None = No
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
         out = [notes[s] for s in slugs if s in notes]
     else:
-        conds = [or_(KbNote.title.ilike(f"%{w}%"), KbNote.summary.ilike(f"%{w}%")) for w in words]
-        out = list(db.scalars(select(KbNote).where(or_(*conds), KbNote.archived == False).limit(limit * 3)))  # noqa: E712
+        rows = db.execute(text(_PG_SEARCH), {"q": " or ".join(words), "n": limit * 3}).all()
+        slugs = [r[0] for r in rows]
+        notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
+        out = [notes[s] for s in slugs if s in notes]
     if types:
         out = [n for n in out if n.type in types]
     return out[:limit]
@@ -342,7 +372,7 @@ def prefetch(db: Session, text_: str, max_chars: int = 5000) -> str:
                                                       KbNote.type.in_(["tenant", "code_component", "table"]),
                                                       KbNote.title.in_(list(words)))))
     seen, chunks, size = set(), [], 0
-    for n in found + [nb for n in found for nb in neighbours(db, n)]:
+    for n in found + [nb for f in found for nb in neighbours(db, f)]:
         if n.id in seen:
             continue
         seen.add(n.id)
@@ -381,8 +411,8 @@ def graph(db: Session) -> dict:
         c["facts"] += 1
         c["stale"] += f.status == "stale"
     ids = {n.id for n in notes}
-    edges = [{"source": l.from_id, "target": l.to_id, "rel": l.rel} for l in db.scalars(select(KbLink))
-             if l.from_id in ids and l.to_id in ids]
+    edges = [{"source": lk.from_id, "target": lk.to_id, "rel": lk.rel} for lk in db.scalars(select(KbLink))
+             if lk.from_id in ids and lk.to_id in ids]
     return {"nodes": [{"id": n.id, "slug": n.slug, "title": n.title, "type": n.type, **counts.get(n.id, {"facts": 0, "stale": 0}),
                        "updatedAt": _iso(n.updated_at)} for n in notes],
             "edges": edges}
@@ -460,13 +490,20 @@ def admin_search(db: Session, query: str, limit: int = 20) -> list[dict]:
     for n in sorted(titled, key=lambda n: (not n.title.lower().startswith(q.lower()), len(n.title))):
         add(n, "title")
     words = [w for w in re.findall(r"[A-Za-z0-9_]+", q) if w][:8]
-    if len(hits) < limit and words and _is_sqlite(db):
-        match = " AND ".join('"' + w + '"*' for w in words)
+    if len(hits) < limit and words:
         try:
-            rows = db.execute(text("SELECT slug, snippet(kb_fts, 2, :a, :b, '…', 14) FROM kb_fts WHERE kb_fts MATCH :m "
-                                   "ORDER BY bm25(kb_fts, 0, 5.0, 1.0) LIMIT :n"),
-                              {"a": HL_START, "b": HL_END, "m": match, "n": limit * 3}).all()
-        except Exception:      # an odd query FTS cannot parse: title matches are enough
+            if _is_sqlite(db):
+                match = " AND ".join('"' + w + '"*' for w in words)
+                rows = db.execute(text("SELECT slug, snippet(kb_fts, 2, :a, :b, '…', 14) FROM kb_fts "
+                                       "WHERE kb_fts MATCH :m ORDER BY bm25(kb_fts, 0, 5.0, 1.0) LIMIT :n"),
+                                  {"a": HL_START, "b": HL_END, "m": match, "n": limit * 3}).all()
+            else:
+                # Every word as a prefix, all required. Words are [A-Za-z0-9_]+ only, so to_tsquery cannot choke.
+                prefix = " & ".join(w.lower() + ":*" for w in words)
+                opts = f"StartSel={HL_START}, StopSel={HL_END}, MaxWords=14, MinWords=4, MaxFragments=1"
+                rows = db.execute(text(_PG_ADMIN_SEARCH), {"opts": opts, "p": prefix, "n": limit * 3}).all()
+        except Exception:  # noqa: BLE001 - an odd query the index cannot parse: title matches are enough
+            db.rollback()
             rows = []
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_([r[0] for r in rows]),
                                                                     KbNote.archived == False))}  # noqa: E712
@@ -544,7 +581,8 @@ def import_seed(db: Session, sonic_skill: Path | None, oncall_dir: Path | None) 
         # 3) RCA docs -> incident notes linked to tenant, server and Kapture ticket
         for rca in sorted((psd / "rca").glob("*.md")) if (psd / "rca").is_dir() else []:
             doc = rca.read_text()
-            title = (re.search(r"^#\s+(.+)$", doc, re.M) or [None, rca.stem])[1].replace("RCA —", "").replace("RCA:", "").strip()
+            heading = re.search(r"^#\s+(.+)$", doc, re.M)
+            title = (heading.group(1) if heading else rca.stem).replace("RCA —", "").replace("RCA:", "").strip()
             summary_part = re.split(r"\n## 2", doc, maxsplit=1)[0]
             n = upsert_note(db, "incident_pattern", title[:180], body=summary_part[:6000])
             add_fact(n, f"Full RCA: {rca.name}", "seed: on-call rca/" + rca.name)

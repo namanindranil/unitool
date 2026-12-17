@@ -14,6 +14,13 @@ def _bool(name: str, default: bool = False) -> bool:
     return os.environ.get(name, "1" if default else "0").strip().lower() in ("1", "true", "yes")
 
 
+ENVIRONMENTS = ("local", "test", "staging", "production")
+
+
+class ConfigError(RuntimeError):
+    """The service refuses to start with missing or unsafe settings."""
+
+
 @dataclass(frozen=True)
 class Settings:
     data_dir: Path
@@ -38,10 +45,61 @@ class Settings:
     web_dist: Path
     internal_url: str = "http://127.0.0.1:8000"
     env_subst: dict = field(default_factory=dict)
+    env: str = "local"              # local | test | staging | production
+    log_level: str = "INFO"
+    log_format: str = "text"        # text | json
+    redis_url: str = ""             # empty: in-process fallbacks (local pilot and tests only)
+    session_hours: int = 12
+    migrate_on_start: bool = True   # local and test; staging and production migrate as a deploy step
+    workers_in_api: bool = True     # run turns inside the API process (local); separate worker processes when off
+    worker_slots: int = 8           # concurrent turns per standalone worker process
+    run_isolation: str = "none"     # none: host Claude config (local pilot); config: per-chat Claude config
 
     @property
     def google_enabled(self) -> bool:
         return bool(self.google_client_id and self.google_client_secret)
+
+    @property
+    def is_deployed(self) -> bool:
+        """Staging and production: shared, internet-reachable environments with stricter rules."""
+        return self.env in ("staging", "production")
+
+    def validate(self) -> None:
+        problems = []
+        if self.env not in ENVIRONMENTS:
+            problems.append(f"ENV must be one of {', '.join(ENVIRONMENTS)}")
+        try:
+            from cryptography.fernet import Fernet
+            Fernet(self.enc_key.encode())
+        except Exception:  # noqa: BLE001
+            problems.append("ENC_KEY is not a valid Fernet key (generate one with: python -c "
+                            "'from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())')")
+        if self.log_format not in ("text", "json"):
+            problems.append("LOG_FORMAT must be text or json")
+        if not 1 <= self.session_hours <= 24:
+            problems.append("SESSION_HOURS must be between 1 and 24")
+        if not 1 <= self.worker_slots <= 64:
+            problems.append("WORKER_SLOTS must be between 1 and 64")
+        if self.run_isolation not in ("none", "config"):
+            problems.append("RUN_ISOLATION must be none or config")
+        if self.is_deployed:
+            if self.dev_login:
+                problems.append("DEV_LOGIN must be off outside local and test")
+            if not self.base_url.startswith("https://"):
+                problems.append("BASE_URL must be https:// outside local and test")
+            if len(self.secret_key) < 32:
+                problems.append("SECRET_KEY must be at least 32 characters outside local and test")
+            if self.database_url.startswith("sqlite"):
+                problems.append("DATABASE_URL must point to Postgres outside local and test")
+            if not self.redis_url:
+                problems.append("REDIS_URL is required outside local and test")
+            if self.run_isolation == "none":
+                problems.append("RUN_ISOLATION must not be none outside local and test (runs would see the host's "
+                                "Claude login and settings)")
+            if not self.google_enabled:
+                problems.append("GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET are required outside local and test")
+        if problems:
+            raise ConfigError("Unsafe or missing settings:\n  - " + "\n  - ".join(problems))
 
 
 @lru_cache
@@ -50,7 +108,7 @@ def get_settings() -> Settings:
     secret = os.environ.get("SECRET_KEY", "")
     enc = os.environ.get("ENC_KEY", "")
     if not secret or not enc:
-        raise RuntimeError("SECRET_KEY and ENC_KEY must be set (see .env.example)")
+        raise ConfigError("SECRET_KEY and ENC_KEY must be set (see .env.example)")
     subst = {
         "DATA_DIR": str(data_dir),
         # Skill playbooks bundled with Unitool (playbooks/); point elsewhere to use a live checkout instead.
@@ -79,6 +137,17 @@ def get_settings() -> Settings:
         web_dist=Path(os.environ.get("WEB_DIST", str(ROOT / "web" / "dist"))),
         env_subst=subst,
         internal_url=os.environ.get("INTERNAL_URL", f"http://127.0.0.1:{os.environ.get('PORT', '8000')}"),
+        env=os.environ.get("ENV", "local").strip().lower(),
+        log_level=os.environ.get("LOG_LEVEL", "INFO").strip().upper(),
+        log_format=os.environ.get("LOG_FORMAT", "json" if os.environ.get("ENV", "local") in ("staging", "production")
+                                  else "text").strip().lower(),
+        redis_url=os.environ.get("REDIS_URL", "").strip(),
+        session_hours=int(os.environ.get("SESSION_HOURS", "12")),
+        migrate_on_start=_bool("MIGRATE_ON_START", os.environ.get("ENV", "local") not in ("staging", "production")),
+        workers_in_api=_bool("WORKERS_IN_API", os.environ.get("ENV", "local") not in ("staging", "production")),
+        worker_slots=int(os.environ.get("WORKER_SLOTS", "8")),
+        run_isolation=os.environ.get("RUN_ISOLATION", "config" if os.environ.get("ENV", "local") in ("staging", "production")
+                                     else "none").strip().lower(),
     )
 
 

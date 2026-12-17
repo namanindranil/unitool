@@ -3,9 +3,22 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
+from pathlib import Path
 
-from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
-                        create_engine, event)
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    event,
+    text,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 
@@ -26,7 +39,7 @@ class Role(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), unique=True)
     description: Mapped[str] = mapped_column(String(300), default="")
-    skills: Mapped[list["RoleSkill"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    skills: Mapped[list[RoleSkill]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
 class RoleSkill(Base):
@@ -47,7 +60,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="selectin")
-    extra_skills: Mapped[list["UserSkill"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    extra_skills: Mapped[list[UserSkill]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
 class UserSkill(Base):
@@ -155,6 +168,18 @@ class Run(Base):
     tool_calls: Mapped[int] = mapped_column(Integer, default=0)
     guard_blocks: Mapped[int] = mapped_column(Integer, default=0)
     code_shas: Mapped[dict] = mapped_column(JSON, default=dict)
+    # Queue and worker bookkeeping (migration 0003)
+    worker_id: Mapped[str | None] = mapped_column(String(80), nullable=True)
+    heartbeat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+
+    __table_args__ = (
+        Index("ix_runs_status_created", "status", "created_at"),
+        # At most one queued or running turn per chat, enforced by the database for every API and worker process.
+        Index("uq_runs_one_active_per_conversation", "conversation_id", unique=True,
+              sqlite_where=text("status IN ('queued', 'running')"),
+              postgresql_where=text("status IN ('queued', 'running')")),
+    )
 
 
 class RunEvent(Base):
@@ -237,34 +262,82 @@ class KbLink(Base):
 _engine = None
 SessionLocal = sessionmaker(expire_on_commit=False)
 
+API_DIR = Path(__file__).resolve().parents[1]
+BASELINE_REVISION = "0001"
 
-def init_db(url: str) -> None:
+
+class SchemaOutOfDate(RuntimeError):
+    """The database schema does not match this version of the code."""
+
+
+def init_db(url: str, migrate: bool = True) -> None:
+    """Connect, then bring the schema up to date (local and test) or check it is (staging and production, where
+    migrations run as a separate deploy step so several containers never race to migrate)."""
     global _engine
-    kwargs = {"connect_args": {"check_same_thread": False}} if url.startswith("sqlite") else {}
-    _engine = create_engine(url, **kwargs)
+    if _engine is not None:          # re-initialised (tests start the app many times): close the old pool
+        _engine.dispose()
     if url.startswith("sqlite"):
+        _engine = create_engine(url, connect_args={"check_same_thread": False})
+
         @event.listens_for(_engine, "connect")
         def _pragmas(conn, _):
             cur = conn.cursor()
             cur.execute("PRAGMA journal_mode=WAL")
             cur.execute("PRAGMA foreign_keys=ON")
             cur.close()
+    else:
+        _engine = create_engine(url, pool_size=10, max_overflow=20, pool_pre_ping=True, pool_recycle=1800)
     SessionLocal.configure(bind=_engine)
-    Base.metadata.create_all(_engine)
-    _add_missing_columns()
+    if migrate:
+        upgrade_schema()
+    else:
+        current, head = schema_revisions()
+        if current != head:
+            raise SchemaOutOfDate(f"Database schema is at {current or 'nothing'}, this code needs {head}. "
+                                  "Run: cd api && alembic upgrade head")
 
 
-def _add_missing_columns() -> None:
-    """Tiny forward-only migration for the pilot's SQLite file (Postgres starts from create_all)."""
-    from sqlalchemy import inspect, text
-    insp = inspect(_engine)
-    wanted = {"conversations": {"session_totals": "JSON"}, "jira_credentials": {"api_base": "VARCHAR(200)"}}
+def _alembic_config():
+    from alembic.config import Config
+    cfg = Config(str(API_DIR / "alembic.ini"))
+    cfg.set_main_option("script_location", str(API_DIR / "migrations"))
+    return cfg
+
+
+def schema_revisions() -> tuple[str | None, str | None]:
+    """(revision the database is at, newest revision in the code)."""
+    from alembic.runtime.migration import MigrationContext
+    from alembic.script import ScriptDirectory
+    assert _engine is not None, "init_db() first"
+    with _engine.connect() as conn:
+        current = MigrationContext.configure(conn).get_current_revision()
+    return current, ScriptDirectory.from_config(_alembic_config()).get_current_head()
+
+
+def upgrade_schema() -> None:
+    from alembic import command
+    from sqlalchemy import inspect
+    assert _engine is not None, "init_db() first"
+    tables = set(inspect(_engine).get_table_names())
+    cfg = _alembic_config()
     with _engine.begin() as conn:
-        for table, cols in wanted.items():
-            have = {c["name"] for c in insp.get_columns(table)}
-            for col, typ in cols.items():
-                if col not in have:
-                    conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
+        cfg.attributes["connection"] = conn
+        if "users" in tables and "alembic_version" not in tables:
+            # The pilot database predates migrations: add the columns it gained by hand, then mark it as baseline.
+            _add_pilot_columns(conn)
+            command.stamp(cfg, BASELINE_REVISION)
+        command.upgrade(cfg, "head")
+
+
+def _add_pilot_columns(conn) -> None:
+    from sqlalchemy import inspect
+    insp = inspect(conn)
+    wanted = {"conversations": {"session_totals": "JSON"}, "jira_credentials": {"api_base": "VARCHAR(200)"}}
+    for table, cols in wanted.items():
+        have = {c["name"] for c in insp.get_columns(table)}
+        for col, typ in cols.items():
+            if col not in have:
+                conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {typ}"))
 
 
 def audit(db, action: str, user_id: int | None = None, skill_id: str = "", target: str = "", outcome: str = "",

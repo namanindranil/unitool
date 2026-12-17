@@ -1,0 +1,59 @@
+[project]
+name = "unitool-api"
+version = "0.2.0"
+description = "Unitool platform API and run workers"
+requires-python = ">=3.10"
+
+[tool.ruff]
+line-length = 120
+target-version = "py310"
+extend-exclude = ["alembic/versions"]
+
+[tool.ruff.lint]
+# pycodestyle, pyflakes, isort, bugbear, bandit-style security, simplify, pyupgrade
+select = ["E", "W", "F", "I", "B", "S", "SIM", "UP"]
+ignore = [
+    "E501",    # line length is handled by the formatter's limit, not the linter
+    "S101",    # assert is fine in tests
+    "S603",    # subprocess calls are deliberate; inputs are validated where they are built
+    "S607",    # partial executable paths (git, claude) are resolved from a controlled PATH
+    "B008",    # FastAPI's Depends() in argument defaults is the framework's idiom
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S", "B"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["platform_api"]
+
+[tool.mypy]
+python_version = "3.10"
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+
+# New platform layers are held to the strict bar from day one.
+[[tool.mypy.overrides]]
+module = ["platform_api.policy", "platform_api.observability", "platform_api.ratelimit", "platform_api.web_security"]
+disallow_untyped_defs = true
+disallow_incomplete_defs = true
+disallow_any_generics = true
+warn_return_any = true
+no_implicit_reexport = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+markers = [
+    "sqlite_only: needs the SQLite pilot database (skipped when tests run against Postgres)",
+]
+
+[tool.coverage.run]
+source = ["platform_api"]
+omit = ["platform_api/proposals_mcp.py", "platform_api/convert.py", "platform_api/docsites.py"]
+
+[tool.coverage.report]
+show_missing = false
+skip_covered = true

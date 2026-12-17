@@ -90,10 +90,10 @@ def test_chat_turn_proposal_approval_and_usage(client_for, env, monkeypatch):
     assert proposals[0]["status"] == "pending" and proposals[0]["target"] == "CR-1"
     assert admin.post(f"/api/proposals/{pid}/approve", json={}).status_code == 412
 
-    import platform_api.main as m
+    from platform_api import jira as jira_mod
     posted = {}
-    monkeypatch.setattr(m.jira_api, "verify", lambda site, e, t, cloud="": {"accountId": "acc", "displayName": "Boss B", "base": site})
-    monkeypatch.setattr(m.jira_api, "post_comment",
+    monkeypatch.setattr(jira_mod, "verify", lambda site, e, t, cloud="": {"accountId": "acc", "displayName": "Boss B", "base": site})
+    monkeypatch.setattr(jira_mod, "post_comment",
                         lambda site, e, t, key, body, base="": posted.update(key=key, body=body, token=t, base=base) or {"commentId": "9"})
     assert admin.put("/api/me/jira", json={"email": "boss@unicommerce.com", "token": "tok-1234567890"}).status_code == 200
     r = admin.post(f"/api/proposals/{pid}/approve", json={})
@@ -214,8 +214,10 @@ def test_steps_describe():
 
 def test_turn_usage_subtracts_previous_session_totals():
     from types import SimpleNamespace
+
     from platform_api.worker import turn_usage
-    mu = lambda i, o, r, w: {"claude-sonnet-5-5": {"inputTokens": i, "outputTokens": o, "cacheReadInputTokens": r, "cacheCreationInputTokens": w}}
+    def mu(i, o, r, w):
+        return {"claude-sonnet-5-5": {"inputTokens": i, "outputTokens": o, "cacheReadInputTokens": r, "cacheCreationInputTokens": w}}
     r1 = SimpleNamespace(session_id="s", cost_usd=0.62, model_usage=mu(10, 4297, 129479, 63175), usage={})
     d1, t1 = turn_usage({}, r1)
     assert d1["cost"] == 0.62 and d1["output"] == 4297
@@ -271,7 +273,8 @@ def test_tool_is_mcps_plus_one_or_more_skills(app, env, tmp_path):
     assert prompt.index("# Skill: debug-oncall") < prompt.index("# Skill: production-server-debug")
     assert "this tool has 2 skill(s)" in prompt
     # older single-entry manifests still load
-    d = tmp_path / "tools"; d.mkdir()
+    d = tmp_path / "tools"
+    d.mkdir()
     (d / "legacy.yaml").write_text("id: legacy\nname: Legacy\ndescription: x\nentry: ${PLAYBOOKS_DIR}/sonic/SKILL.md\n"
                                    "skill_dir: ${PLAYBOOKS_DIR}/sonic\ntools: [mcp__x__y]\n")
     from dataclasses import replace
@@ -314,7 +317,7 @@ def test_admin_changes_tool_model_with_history(client_for, env):
     # the next run uses the admin's choice
     cid = admin.post("/api/conversations", json={"skillId": "sonic", "text": "Run on CR-9"}).json()["id"]
     wait_run(admin, cid)
-    argv = [json.loads(l) for l in Path(env / "argv.jsonl").read_text().splitlines()][-1]["argv"]
+    argv = [json.loads(line) for line in Path(env / "argv.jsonl").read_text().splitlines()][-1]["argv"]
     assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
     skills = {s["id"]: s for s in admin.get("/api/skills").json()}
     assert skills["sonic"]["model"] == "claude-opus-5-5"
@@ -323,6 +326,7 @@ def test_admin_changes_tool_model_with_history(client_for, env):
 
 def test_runner_env_auth_precedence(monkeypatch):
     from types import SimpleNamespace
+
     from platform_api import runner
     s, sk = SimpleNamespace(python="py"), SimpleNamespace(attachments=False)
     for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
@@ -335,3 +339,45 @@ def test_runner_env_auth_precedence(monkeypatch):
     monkeypatch.setenv("PLATFORM_ANTHROPIC_API_KEY", "key")
     e = runner.env(s, sk)
     assert e["ANTHROPIC_API_KEY"] == "key" and "CLAUDE_CODE_OAUTH_TOKEN" not in e     # org key wins
+
+
+def test_run_isolation_uses_a_per_chat_claude_config(monkeypatch, tmp_path):
+    """RUN_ISOLATION=config: own config folder, explicit credential only, only the tool's MCP servers."""
+    from dataclasses import replace
+    from types import SimpleNamespace
+
+    import pytest
+
+    from platform_api import runner
+    from platform_api.config import get_settings
+    s = replace(get_settings(), run_isolation="config")
+    for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN"):
+        monkeypatch.delenv(k, raising=False)
+    with pytest.raises(runner.RunError, match="no Claude credential"):
+        runner.isolation(s, tmp_path, None)              # never fall back to the host's login
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    iso = runner.isolation(s, tmp_path, "old-session")
+    assert iso.config_dir == tmp_path / ".claude" and iso.config_dir.is_dir()
+    assert iso.resume is None and "fresh session" in iso.notice     # the old session lives in the host config
+    (iso.config_dir / "projects" / "x").mkdir(parents=True)
+    (iso.config_dir / "projects" / "x" / "sess-2.jsonl").write_text("{}")
+    assert runner.isolation(s, tmp_path, "sess-2").resume == "sess-2"
+    e = runner.env(s, SimpleNamespace(attachments=False), iso.config_dir)
+    assert e["CLAUDE_CONFIG_DIR"] == str(iso.config_dir) and e["CLAUDE_CODE_OAUTH_TOKEN"] == "tok"
+    off = runner.isolation(get_settings(), tmp_path, "keep")         # pilot default: unchanged behaviour
+    assert off.config_dir is None and off.resume == "keep"
+
+
+def test_isolated_runs_load_only_the_tools_mcp_servers(app, env):
+    from dataclasses import replace
+
+    from platform_api import runner
+    from platform_api.config import get_settings
+    tool = app.state.skills["sonic"] if hasattr(app.state, "skills") else None
+    if tool is None:
+        from platform_api.tools import load_tools
+        tool = load_tools(get_settings())["sonic"]
+    s = replace(get_settings(), run_isolation="config")
+    cmd = runner.command(tool, s, "p", env / "sys.md", env / "mcp.json", [], None, strict_mcp=True)
+    assert "--strict-mcp-config" in cmd
+    assert "--strict-mcp-config" not in runner.command(tool, s, "p", env / "sys.md", env / "mcp.json", [], None)

@@ -1,0 +1,134 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  api:
+    name: API (lint, types, security, tests)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: api
+    services:
+      postgres:
+        image: postgres:16.6
+        env:
+          POSTGRES_USER: unitool
+          POSTGRES_PASSWORD: unitool
+          POSTGRES_DB: unitool_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U unitool" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7.4
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      TEST_DATABASE_URL: postgresql+psycopg://unitool:unitool@localhost:5432/unitool_test
+      TEST_REDIS_URL: redis://localhost:6379/0
+    steps:
+      # actions/checkout creates a SHA-1 repository and cannot fetch from this SHA-256 one, so check out by hand.
+      - name: Check out (SHA-256 repository)
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install locked dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install --require-hashes -r requirements.txt
+          pip install --require-hashes -r requirements-dev.txt
+      - name: Lint
+        run: ruff check platform_api tests
+      - name: Type check
+        run: mypy platform_api
+      - name: Static security analysis
+        run: bandit -q -r platform_api -ll
+      - name: Dependency vulnerabilities
+        run: pip-audit -r requirements.txt --require-hashes --disable-pip
+      - name: Tests (SQLite)
+        run: pytest --cov --cov-fail-under=80
+      - name: Migrations apply cleanly to an empty Postgres database
+        run: alembic upgrade head
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+      - name: Tests (Postgres)
+        run: pytest
+        env:
+          DATABASE_URL_FOR_TESTS: ${{ env.TEST_DATABASE_URL }}
+
+  web:
+    name: Web (types, build, audit)
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      # actions/checkout creates a SHA-1 repository and cannot fetch from this SHA-256 one, so check out by hand.
+      - name: Check out (SHA-256 repository)
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q --depth=1 origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npm audit --audit-level=high
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    env:
+      GITLEAKS_VERSION: "8.30.1"   # same version as `brew install gitleaks` locally
+    steps:
+      # actions/checkout creates a SHA-1 repository and cannot fetch from this SHA-256 one, so check out by hand.
+      - name: Check out (SHA-256 repository)
+        working-directory: .
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          auth="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          git -c http.extraheader="$auth" fetch -q origin "$GITHUB_REF"
+          git checkout -q FETCH_HEAD
+      - name: Install gitleaks (pinned, checksum verified)
+        run: |
+          base="https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}"
+          file="gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          curl -sSfL -o "$file" "$base/$file"
+          curl -sSfL -o checksums.txt "$base/gitleaks_${GITLEAKS_VERSION}_checksums.txt"
+          grep " $file\$" checksums.txt | sha256sum -c -
+          tar -xzf "$file" gitleaks
+          rm -f "$file" checksums.txt
+      - name: Scan history for secrets
+        run: ./gitleaks detect --source . --redact --verbose --exit-code 1

@@ -1,0 +1,42 @@
+# Local development services. Start with: docker compose up -d
+# Then set in .env:
+#   DATABASE_URL=postgresql+psycopg://unitool:unitool@localhost:5432/unitool
+#   REDIS_URL=redis://localhost:6379/0
+# Ports are bound to 127.0.0.1 only. These credentials are for local development; staging and production use
+# managed RDS and ElastiCache with secrets from AWS Secrets Manager.
+name: unitool
+
+services:
+  postgres:
+    image: postgres:16.6
+    environment:
+      POSTGRES_USER: unitool
+      POSTGRES_PASSWORD: unitool
+      POSTGRES_DB: unitool
+    ports: ["127.0.0.1:5432:5432"]
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./docker/postgres-init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U unitool -d unitool"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+  redis:
+    image: redis:7.4
+    command: ["redis-server", "--appendonly", "yes", "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    ports: ["127.0.0.1:6379:6379"]
+    volumes:
+      - redisdata:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  pgdata:
+  redisdata:
