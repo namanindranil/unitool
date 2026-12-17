@@ -319,3 +319,19 @@ def test_admin_changes_tool_model_with_history(client_for, env):
     skills = {s["id"]: s for s in admin.get("/api/skills").json()}
     assert skills["sonic"]["model"] == "claude-opus-5-5"
     admin.put("/api/admin/tools/sonic/model", json={"model": "claude-sonnet-5-5"})       # restore for other tests
+
+
+def test_runner_env_auth_precedence(monkeypatch):
+    from types import SimpleNamespace
+    from platform_api import runner
+    s, sk = SimpleNamespace(python="py"), SimpleNamespace(attachments=False)
+    for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):
+        monkeypatch.delenv(k, raising=False)
+    e = runner.env(s, sk)
+    assert "ANTHROPIC_API_KEY" not in e and "CLAUDE_CODE_OAUTH_TOKEN" not in e   # falls back to the login session
+    monkeypatch.setenv("CLAUDE_CODE_OAUTH_TOKEN", "tok")
+    e = runner.env(s, sk)
+    assert e["CLAUDE_CODE_OAUTH_TOKEN"] == "tok" and "ANTHROPIC_API_KEY" not in e
+    monkeypatch.setenv("PLATFORM_ANTHROPIC_API_KEY", "key")
+    e = runner.env(s, sk)
+    assert e["ANTHROPIC_API_KEY"] == "key" and "CLAUDE_CODE_OAUTH_TOKEN" not in e     # org key wins

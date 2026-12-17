@@ -220,8 +220,12 @@ def env(s: Settings, skill: Skill) -> dict[str, str]:
     e = {k: os.environ[k] for k in keep if k in os.environ}
     e.update({"PLATFORM_PY": s.python, "PLATFORM_CONVERT": str(PKG / "convert.py"),
               "PLATFORM_ATTACHMENTS": "1" if skill.attachments else "0", "MAX_MCP_OUTPUT_TOKENS": "25000"})
-    if os.environ.get("PLATFORM_ANTHROPIC_API_KEY"):        # production: org key; pilot: the logged-in subscription
+    # Auth, in order: org API key (production) > long-lived subscription token from
+    # `claude setup-token` (pilot, unattended) > the interactive `claude auth login` session.
+    if os.environ.get("PLATFORM_ANTHROPIC_API_KEY"):
         e["ANTHROPIC_API_KEY"] = os.environ["PLATFORM_ANTHROPIC_API_KEY"]
+    elif os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
+        e["CLAUDE_CODE_OAUTH_TOKEN"] = os.environ["CLAUDE_CODE_OAUTH_TOKEN"]
     return e
 
 

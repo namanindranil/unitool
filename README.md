@@ -210,6 +210,7 @@ All settings come from `.env`; see `.env.example`.
 | `CLAUDE_BIN` / `MODEL` | Claude CLI path and default model | `claude` / `claude-opus-5-5` (tools override) |
 | `WORKERS` / `RUN_TIMEOUT_S` | Parallel runs and per-run timeout | `2` / `2400` |
 | `PLATFORM_ANTHROPIC_API_KEY` | Org API key; empty means the logged-in Claude subscription | empty |
+| `CLAUDE_CODE_OAUTH_TOKEN` | Long-lived subscription token from `claude setup-token`, so runs don't fail when the `claude auth login` session expires (about monthly). Ignored when the org key is set | empty |
 
 Shared code clones are listed in `repos.yaml` (URL, branch, path, refresh interval).
 
