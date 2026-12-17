@@ -61,13 +61,14 @@ export function Rail({ me, path }: { me: Me; path: string }) {
   const admin = me.isAdmin ? [
     { to: "/admin/users", label: "Users and access", icon: Icons.users, active: path.startsWith("/admin/users") || path === "/admin" },
     { to: "/admin/teams", label: "Teams", icon: Icons.team, active: path.startsWith("/admin/teams") },
-    { to: "/admin/tools", label: "Tools and models", icon: Icons.tools, active: path.startsWith("/admin/tools") },
+    { to: "/admin/tools", label: "Tools", icon: Icons.tools, active: path.startsWith("/admin/tools") },
     { to: "/admin/usage", label: "Usage and cost", icon: Icons.usage, active: path.startsWith("/admin/usage") },
     { to: "/admin/knowledge", label: "Knowledge", icon: Icons.graph, active: path.startsWith("/admin/knowledge") },
     { to: "/admin/audit", label: "Audit log", icon: Icons.audit, active: path.startsWith("/admin/audit") },
   ] : me.isTeamAdmin ? [
     { to: "/admin/team", label: "My team", icon: Icons.team, active: path.startsWith("/admin/team") && !path.startsWith("/admin/team-usage") || path === "/admin" },
     { to: "/admin/team-usage", label: "Team usage", icon: Icons.usage, active: path.startsWith("/admin/team-usage") },
+    { to: "/admin/tools", label: "Our tools", icon: Icons.tools, active: path.startsWith("/admin/tools") || path.startsWith("/admin/shares") },
   ] : [];
   const row = (i: typeof items[number]) => (
     <Link key={i.to} to={i.to} className={"ut-rail-item" + (i.active ? " active" : "")} aria-current={i.active ? "page" : undefined}>
