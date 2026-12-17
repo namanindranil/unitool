@@ -32,11 +32,13 @@ def propose_jira_comment(issue_key: str, body: str) -> str:
 def _internal(path: str, payload: dict) -> str:
     """Call the platform's internal knowledge API with this run's token (set by the runner)."""
     url = os.environ.get("PLATFORM_INTERNAL_URL", "http://127.0.0.1:8000") + path
-    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",
+    if not url.startswith(("http://", "https://")):
+        return "Knowledge base unavailable: bad internal URL."
+    req = urllib.request.Request(url, data=json.dumps(payload).encode(), method="POST",  # noqa: S310 - scheme checked above
                                  headers={"Content-Type": "application/json",
                                           "X-Run-Token": os.environ.get("PLATFORM_RUN_TOKEN", "")})
     try:
-        with urllib.request.urlopen(req, timeout=30) as r:
+        with urllib.request.urlopen(req, timeout=30) as r:  # noqa: S310  # nosec B310 - scheme checked above
             return json.loads(r.read().decode()).get("text", "")
     except urllib.error.HTTPError as exc:
         try:

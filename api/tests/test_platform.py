@@ -214,8 +214,10 @@ def test_steps_describe():
 
 def test_turn_usage_subtracts_previous_session_totals():
     from types import SimpleNamespace
+
     from platform_api.worker import turn_usage
-    mu = lambda i, o, r, w: {"claude-sonnet-5-5": {"inputTokens": i, "outputTokens": o, "cacheReadInputTokens": r, "cacheCreationInputTokens": w}}
+    def mu(i, o, r, w):
+        return {"claude-sonnet-5-5": {"inputTokens": i, "outputTokens": o, "cacheReadInputTokens": r, "cacheCreationInputTokens": w}}
     r1 = SimpleNamespace(session_id="s", cost_usd=0.62, model_usage=mu(10, 4297, 129479, 63175), usage={})
     d1, t1 = turn_usage({}, r1)
     assert d1["cost"] == 0.62 and d1["output"] == 4297
@@ -271,7 +273,8 @@ def test_tool_is_mcps_plus_one_or_more_skills(app, env, tmp_path):
     assert prompt.index("# Skill: debug-oncall") < prompt.index("# Skill: production-server-debug")
     assert "this tool has 2 skill(s)" in prompt
     # older single-entry manifests still load
-    d = tmp_path / "tools"; d.mkdir()
+    d = tmp_path / "tools"
+    d.mkdir()
     (d / "legacy.yaml").write_text("id: legacy\nname: Legacy\ndescription: x\nentry: ${PLAYBOOKS_DIR}/sonic/SKILL.md\n"
                                    "skill_dir: ${PLAYBOOKS_DIR}/sonic\ntools: [mcp__x__y]\n")
     from dataclasses import replace
@@ -314,7 +317,7 @@ def test_admin_changes_tool_model_with_history(client_for, env):
     # the next run uses the admin's choice
     cid = admin.post("/api/conversations", json={"skillId": "sonic", "text": "Run on CR-9"}).json()["id"]
     wait_run(admin, cid)
-    argv = [json.loads(l) for l in Path(env / "argv.jsonl").read_text().splitlines()][-1]["argv"]
+    argv = [json.loads(line) for line in Path(env / "argv.jsonl").read_text().splitlines()][-1]["argv"]
     assert argv[argv.index("--model") + 1] == "claude-opus-5-5"
     skills = {s["id"]: s for s in admin.get("/api/skills").json()}
     assert skills["sonic"]["model"] == "claude-opus-5-5"
@@ -323,6 +326,7 @@ def test_admin_changes_tool_model_with_history(client_for, env):
 
 def test_runner_env_auth_precedence(monkeypatch):
     from types import SimpleNamespace
+
     from platform_api import runner
     s, sk = SimpleNamespace(python="py"), SimpleNamespace(attachments=False)
     for k in ("PLATFORM_ANTHROPIC_API_KEY", "CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY"):

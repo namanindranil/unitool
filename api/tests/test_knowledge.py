@@ -1,7 +1,6 @@
 import io
 import json
 import zipfile
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -10,6 +9,7 @@ import pytest
 @pytest.fixture
 def kbdb(app, tmp_path):
     from fastapi.testclient import TestClient
+
     from platform_api.db import Conversation, RunEvent, SessionLocal, User
     with TestClient(app):
         pass                                            # run lifespan: db + fts index
@@ -143,6 +143,7 @@ def test_recheck_marks_changed_code_stale(kbdb):
 
 def test_internal_api_requires_live_run_token(app, kbdb):
     from fastapi.testclient import TestClient
+
     from platform_api.worker import RUN_TOKENS
     db, ctx, _ = kbdb
     with TestClient(app) as c:

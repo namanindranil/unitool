@@ -19,20 +19,38 @@ from starlette.concurrency import run_in_threadpool
 from starlette.middleware.sessions import SessionMiddleware
 
 from platform_api import jira as jira_api
+from platform_api import kapture as kapture_api
 from platform_api import knowledge as kb
+from platform_api import rbac
 from platform_api.auth import router as auth_router
 from platform_api.config import get_settings
-from platform_api.db import (AccessRequest, Audit, Conversation, JiraCredential, KaptureCredential, Message, Proposal,
-                             Role, RoleSkill, Run, RunEvent, SessionLocal, User, UserSkill, audit, init_db, now)
-from platform_api import kapture as kapture_api
-from platform_api import rbac
+from platform_api.db import (
+    AccessRequest,
+    Audit,
+    Conversation,
+    JiraCredential,
+    KaptureCredential,
+    Message,
+    Proposal,
+    Role,
+    RoleSkill,
+    Run,
+    RunEvent,
+    SessionLocal,
+    ToolSetting,
+    ToolSettingChange,
+    User,
+    UserSkill,
+    audit,
+    init_db,
+    now,
+)
 from platform_api.rbac import allowed_skill_ids, current_user, get_db, require_admin, require_skill
-from platform_api.db import ToolSetting, ToolSettingChange
-from platform_api.tools import MODEL_IDS, MODEL_OPTIONS
-from platform_api.repos import load_repos, status as repo_status
+from platform_api.repos import load_repos
+from platform_api.repos import status as repo_status
 from platform_api.runner import title_from
 from platform_api.security import Vault
-from platform_api.tools import load_tools
+from platform_api.tools import MODEL_IDS, MODEL_OPTIONS, load_tools
 from platform_api.worker import RUN_TOKENS, Worker
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s %(message)s")
@@ -855,6 +873,7 @@ def admin_kb_search(q: str = "", limit: int = 20, _: User = Depends(require_admi
 @app.get("/api/admin/kb/notes/{nid}/export")
 def admin_kb_note_export(nid: int, admin: User = Depends(require_admin), db: Session = Depends(get_db)):
     from urllib.parse import quote
+
     from platform_api.db import KbNote
     note = db.get(KbNote, nid)
     if note is None:
@@ -905,7 +924,8 @@ def admin_kb_recheck(request: Request, admin: User = Depends(require_admin), db:
         try:
             refresh(request.app.state.repos[name])
         except Exception:  # noqa: BLE001 - recheck against whatever copy we have
-            pass
+            logging.getLogger("platform.kb").warning("repo refresh failed for %s; rechecking the existing copy", name,
+                                                     exc_info=True)
     counts = kb.recheck_code_facts(db, request.app.state.repos)
     audit(db, "kb_recheck", user_id=admin.id, outcome="ok", **counts)
     db.commit()

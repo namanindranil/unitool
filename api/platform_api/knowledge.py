@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from sqlalchemy import func, or_, select, text
+from sqlalchemy import or_, select, text
 from sqlalchemy.orm import Session
 
 from platform_api.db import KbFact, KbLink, KbNote, RunEvent, now
@@ -342,7 +342,7 @@ def prefetch(db: Session, text_: str, max_chars: int = 5000) -> str:
                                                       KbNote.type.in_(["tenant", "code_component", "table"]),
                                                       KbNote.title.in_(list(words)))))
     seen, chunks, size = set(), [], 0
-    for n in found + [nb for n in found for nb in neighbours(db, n)]:
+    for n in found + [nb for f in found for nb in neighbours(db, f)]:
         if n.id in seen:
             continue
         seen.add(n.id)
@@ -381,8 +381,8 @@ def graph(db: Session) -> dict:
         c["facts"] += 1
         c["stale"] += f.status == "stale"
     ids = {n.id for n in notes}
-    edges = [{"source": l.from_id, "target": l.to_id, "rel": l.rel} for l in db.scalars(select(KbLink))
-             if l.from_id in ids and l.to_id in ids]
+    edges = [{"source": lk.from_id, "target": lk.to_id, "rel": lk.rel} for lk in db.scalars(select(KbLink))
+             if lk.from_id in ids and lk.to_id in ids]
     return {"nodes": [{"id": n.id, "slug": n.slug, "title": n.title, "type": n.type, **counts.get(n.id, {"facts": 0, "stale": 0}),
                        "updatedAt": _iso(n.updated_at)} for n in notes],
             "edges": edges}

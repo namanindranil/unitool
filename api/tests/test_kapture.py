@@ -5,7 +5,7 @@ from tests.conftest import wait_run
 
 
 def last_call(env):
-    return [json.loads(l) for l in Path(env / "argv.jsonl").read_text().splitlines()][-1]
+    return [json.loads(line) for line in Path(env / "argv.jsonl").read_text().splitlines()][-1]
 
 
 def test_server_config_uses_user_login_never_host(env, app):
@@ -29,8 +29,8 @@ def test_connect_kapture_stores_encrypted(client_for, monkeypatch):
     db = SessionLocal()
     row = db.get(KaptureCredential, me["id"])
     assert row.password_enc != "good-pass" and "good-pass" not in row.password_enc
-    from platform_api.security import Vault
     from platform_api.config import get_settings
+    from platform_api.security import Vault
     assert Vault(get_settings().enc_key).open(row.password_enc) == "good-pass"
     db.close()
     assert c.delete("/api/me/kapture").json()["connected"] is False

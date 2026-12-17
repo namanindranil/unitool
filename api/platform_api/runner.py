@@ -274,8 +274,8 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     before = snapshot(workdir / "out")
     res = TurnResult()
     pending: dict[str, str] = {}     # tool_use id -> tool name
-    log = open(workdir / f"stream-{stamp}.jsonl", "w")
-    errlog = open(workdir / f"stderr-{stamp}.log", "w+")
+    log = open(workdir / f"stream-{stamp}.jsonl", "w")  # noqa: SIM115 - closed in the finally block below
+    errlog = open(workdir / f"stderr-{stamp}.log", "w+")  # noqa: SIM115 - closed in the finally block below
     try:
         proc = subprocess.Popen(command(skill, s, prompt, system_file, mcp_file, list(map(Path, repo_paths.values())),
                                         resume), cwd=workdir, env={**env(s, skill), "PLATFORM_RUN_TOKEN": run_token,

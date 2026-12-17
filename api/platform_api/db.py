@@ -4,8 +4,18 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import (JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text, UniqueConstraint,
-                        create_engine, event)
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    create_engine,
+    event,
+)
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship, sessionmaker
 
 
@@ -26,7 +36,7 @@ class Role(Base):
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), unique=True)
     description: Mapped[str] = mapped_column(String(300), default="")
-    skills: Mapped[list["RoleSkill"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    skills: Mapped[list[RoleSkill]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
 class RoleSkill(Base):
@@ -47,7 +57,7 @@ class User(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     role: Mapped[Role | None] = relationship(lazy="selectin")
-    extra_skills: Mapped[list["UserSkill"]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    extra_skills: Mapped[list[UserSkill]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
 class UserSkill(Base):

@@ -15,12 +15,10 @@ def api_bases(site: str, cloud_id: str) -> list[str]:
 
 def verify(site: str, email: str, token: str, cloud_id: str = "") -> dict:
     """Check the login and return which base URL it works with."""
-    last = None
     for base in api_bases(site, cloud_id) if cloud_id else [site]:
         r = requests.get(f"{base}/rest/api/2/myself", auth=(email, token), timeout=TIMEOUT,
                          headers={"Accept": "application/json"})
         if r.status_code in (401, 403, 404):
-            last = r.status_code
             continue
         r.raise_for_status()
         me = r.json()

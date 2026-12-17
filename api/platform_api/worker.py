@@ -3,18 +3,27 @@ from __future__ import annotations
 
 import logging
 import queue
+import secrets
 import threading
 import traceback
 
-from platform_api.config import Settings
-from platform_api.db import (Conversation, KaptureCredential, Message, Proposal, Run, RunEvent, SessionLocal, User,
-                             audit, now)
-from platform_api.security import Vault
-from platform_api.repos import Repo
-import secrets
-
 from platform_api import knowledge
+from platform_api.config import Settings
+from platform_api.db import (
+    Conversation,
+    KaptureCredential,
+    Message,
+    Proposal,
+    Run,
+    RunEvent,
+    SessionLocal,
+    User,
+    audit,
+    now,
+)
+from platform_api.repos import Repo
 from platform_api.runner import RunError, catalog_server_names, run_turn
+from platform_api.security import Vault
 from platform_api.tools import Tool as Skill
 
 log = logging.getLogger("platform.worker")
@@ -50,7 +59,7 @@ def turn_usage(prev: dict, res) -> tuple[dict, dict]:
 class Worker:
     def __init__(self, s: Settings, skills: dict[str, Skill], repos: dict[str, Repo]):
         self.s, self.skills, self.repos = s, skills, repos
-        self.q: "queue.Queue[str]" = queue.Queue()
+        self.q: queue.Queue[str] = queue.Queue()
         self.busy: set[str] = set()          # conversation ids with a queued or running turn
         self.lock = threading.Lock()
 
@@ -87,6 +96,7 @@ class Worker:
         user = db.get(User, run.user_id)
         skill = self.skills[run.skill_id]
         from dataclasses import replace as _replace
+
         from platform_api.db import ToolSetting
         override = db.get(ToolSetting, skill.id)
         if override and override.model:

@@ -243,6 +243,7 @@ def run_import(session_factory, limit: int | None = None) -> dict:
 if __name__ == "__main__":
     import json
     import sys
+
     from platform_api.config import get_settings
     from platform_api.db import SessionLocal, init_db
     from platform_api.knowledge import ensure_index
