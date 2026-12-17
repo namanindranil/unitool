@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, ConversationSummary, Me, Skill } from "./api";
 import { Header, InfoBar, Rail } from "./components/TopBar";
 import { usePath } from "./router";
-import { SignIn } from "./pages/SignIn";
+import { BreakGlass, SignIn } from "./pages/SignIn";
 import { Chat } from "./pages/Chat";
 import { Connections } from "./pages/Connections";
 import { Admin } from "./pages/Admin";
@@ -29,6 +29,7 @@ export function App() {
 
   useEffect(() => { loadMe(); }, [loadMe]);
 
+  if (path.startsWith("/break-glass") && !me) return <BreakGlass />;
   if (me === undefined) return <div className="center-page"><span className="muted">Loading…</span></div>;
   if (me === null) return <SignIn />;
 
@@ -36,7 +37,7 @@ export function App() {
 
   let page;
   if (path.startsWith("/connections")) page = <Connections me={me} onChange={loadMe} />;
-  else if (path.startsWith("/admin") && me.isAdmin) page = <Admin path={path} skills={skills} me={me} />;
+  else if (path.startsWith("/admin") && (me.isAdmin || me.isTeamAdmin)) page = <Admin path={path} skills={skills} me={me} />;
   else page = <Chat me={me} skills={skills} convs={convs} path={path} reloadConvs={reloadConvs} reloadSkills={loadMe} />;
 
   return (

@@ -14,9 +14,8 @@ def kbdb(app, tmp_path):
     with TestClient(app):
         pass                                            # run lifespan: db + fts index
     db = SessionLocal()
-    user = db.query(User).filter_by(email="kb@unicommerce.com").first() or User(email="kb@unicommerce.com", name="KB")
-    db.add(user)
-    db.flush()
+    from tests.conftest import new_user
+    user = db.query(User).filter_by(email="kb@unicommerce.com").first() or new_user(db, "kb@unicommerce.com", "KB")
     conv = Conversation(user_id=user.id, skill_id="sonic", title="kb test")
     db.add(conv)
     db.flush()

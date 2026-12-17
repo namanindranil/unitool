@@ -17,27 +17,30 @@ def test_domain_is_enforced(app):
         assert c.get("/api/me").status_code == 401
 
 
-def test_rbac_roles_and_skill_visibility(client_for):
+def test_teams_and_tool_visibility(client_for):
     admin = client_for("boss@unicommerce.com", "Boss")
     me = admin.get("/api/me").json()
-    assert me["isAdmin"] and set(me["skills"]) == {"sonic", "oncall", "qna"}
+    assert me["isAdmin"] and me["role"] == "super_admin" and me["locked"]
+    assert set(me["skills"]) == {"sonic", "oncall", "qna"}
 
     member = client_for("ritika@unicommerce.com", "Ritika")
-    assert member.get("/api/me").json()["skills"] == ["qna"]          # QnA is open to everyone
+    mine = member.get("/api/me").json()
+    assert mine["team"]["name"] == "Unassigned" and mine["role"] == "member"
+    assert mine["skills"] == ["qna"]                                     # Info Lookup is open to everyone
     assert member.post("/api/conversations", json={"skillId": "sonic", "text": "hi"}).status_code == 403
     assert member.get("/api/admin/users").status_code == 403
 
-    rid = admin.post("/api/admin/roles", json={"name": "Support L2", "skills": ["sonic"]}).json()["id"]
-    uid = next(u["id"] for u in admin.get("/api/admin/users").json() if u["email"] == "ritika@unicommerce.com")
-    assert admin.patch(f"/api/admin/users/{uid}", json={"roleId": rid}).status_code == 200
+    tid = admin.post("/api/admin/teams", json={"name": "Support L2", "tools": ["sonic"]}).json()["id"]
+    uid = mine["id"]
+    assert admin.patch(f"/api/admin/users/{uid}", json={"teamId": tid}).status_code == 200
     skills = {s["id"]: s for s in member.get("/api/skills").json()}
     assert skills["sonic"]["granted"] and not skills["oncall"]["granted"]
     assert member.post("/api/conversations", json={"skillId": "oncall", "text": "UC1"}).status_code == 403
 
-    # Access request -> admin grants to the user only.
+    # Access request -> super admin grants to the person only.
     assert member.post("/api/skills/oncall/request").json()["ok"]
-    req = admin.get("/api/admin/requests").json()
-    assert req and req[0]["skillId"] == "oncall"
+    req = [r for r in admin.get("/api/admin/requests").json() if r["user"]["id"] == uid]
+    assert req and req[0]["skillId"] == "oncall" and req[0]["user"]["team"] == "Support L2"
     admin.post(f"/api/admin/requests/{req[0]['id']}", json={"decision": "grant_user"})
     assert set(member.get("/api/me").json()["skills"]) == {"sonic", "oncall", "qna"}
 
@@ -45,7 +48,7 @@ def test_rbac_roles_and_skill_visibility(client_for):
 def test_cannot_demote_or_disable_self(client_for):
     admin = client_for("boss@unicommerce.com")
     me = admin.get("/api/me").json()
-    assert admin.patch(f"/api/admin/users/{me['id']}", json={"isAdmin": False}).status_code == 400
+    assert admin.patch(f"/api/admin/users/{me['id']}", json={"role": "member"}).status_code == 400
     assert admin.patch(f"/api/admin/users/{me['id']}", json={"disabled": True}).status_code == 400
 
 

@@ -54,8 +54,8 @@ const body = [
   new Paragraph({ heading: HeadingLevel.TITLE, children: [run("Unitool")] }),
   new Paragraph({ children: [run("Platform design and specification for company-wide launch", { size: 28, color: "555555" })], spacing: { after: 240 } }),
   ...table(["Field", "Value"], [
-    ["Document", "Unitool design and spec, version 1.2"],
-    ["Status", "Draft for review. Phase 0a and the application side of 0b implemented (section 14)"],
+    ["Document", "Unitool design and spec, version 1.3"],
+    ["Status", "Draft for review. Phases 0a, 0b (application side) and 1 implemented (section 14)"],
     ["Owner", "Naman Indranil (Product, Uniware WMS)"],
     ["Reviewers", "Tech lead, DevOps, Information Security"],
     ["Last updated", "17 December 2026"],
@@ -479,6 +479,17 @@ const body = [
   B("**mysql-agent is not packaged yet.** CR solutioning and On-call cannot run on AWS until it is (or until the connector catalog in phase 3 packages it); Info Lookup and new team tools can."),
   B("**Infrastructure as code waits for DevOps' choice of tool.** Section 8 remains the target design."),
   B("**Database connection budget:** each API container runs 4 processes with up to 15 connections each (60); workers size their pool from their slots. Keep the total under Postgres max_connections or use RDS Proxy."),
+
+  H2("Phase 1: teams and admins"),
+  ...table(["Item", "What was built"], [
+    ["Teams", "Every user in one team; the system team Unassigned for new people (open tools only); the pilot's role became a team with the same tools (migration 0004, checked on a copy of the pilot database)"],
+    ["Roles", "Member, team admin (own team), super admin; one permission module decides everything; tests sweep every admin route for each role"],
+    ["Team admins", "See their team and its pending requests; pull people from Unassigned and send them back; never take people from other teams; see usage per person and per chat with no chat titles or text"],
+    ["Super admins", "Teams and their tools, roles, access decisions (to the person or the whole team), tools, knowledge, audit. Pinned by SUPER_ADMIN_EMAILS; nobody changes their own role; never fewer than two once there are two"],
+    ["Break-glass", "Created only by a server command; argon2id password plus one-time TOTP code; lockout after five failures; one answer for every failure; one-hour session; audited, logged at WARNING and shown to every super admin"],
+    ["Admin pages", "Users (team, role, pinned badge), Teams (tool matrix, rename, delete), team detail, My team and Team usage for team admins, by-chat usage without titles, the break-glass page"],
+  ], [2600, W - 2600]),
+  P("Decisions: new people land in Unassigned; super admins and team admins can move people (team admins only between Unassigned and their own team); roles became teams; break-glass built now. In this phase super admins decide which tools a team has; team admins gain tool decisions with team-owned tools in phase 2."),
 ];
 
 const doc = new Document({

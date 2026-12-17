@@ -29,6 +29,7 @@ from platform_api.routers import (
     internal,
     me,
     proposals,
+    teams,
     web,
 )
 from platform_api.security import Vault
@@ -98,7 +99,7 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
                          "requestId": rid}, status_code=500, headers={"X-Request-ID": rid})
 
 
-for module in (health, auth, me, conversations, proposals, connections, admin_users, admin_reports, admin_tools,
-               admin_knowledge, internal):
+for module in (health, auth, me, conversations, proposals, connections, admin_users, teams, admin_reports,
+               admin_tools, admin_knowledge, internal):
     app.include_router(module.router)
 web.mount(app, S)          # last: its catch-all route serves the web app for every other path

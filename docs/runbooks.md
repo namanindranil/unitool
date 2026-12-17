@@ -65,8 +65,18 @@ rises for one tool or all tools.
 
 **Notice:** sign-in fails for everyone; Google's status page shows an incident.
 
-Signed-in users keep working until their session ends (`SESSION_HOURS`). Until the break-glass account exists
-(phase 1), there is no other way in; wait for Google. Do not turn on `DEV_LOGIN`: settings refuse it outside local.
+Signed-in users keep working until their session ends (`SESSION_HOURS`). For admin work that cannot wait, use the
+break-glass account:
+
+1. Open `<BASE_URL>/break-glass` (not linked anywhere). Sign in with the username, the password from the team
+   password vault, and a code from the authenticator app. The session lasts one hour.
+2. Every super admin sees a banner, and the log has a WARNING from `platform.security`. Say in the incident channel
+   that it was you.
+3. Afterwards rotate the password: `cd api && .venv/bin/python -m platform_api.break_glass reset-password --username
+   <name>`, and store the new one in the vault.
+
+Five wrong attempts lock the account for 15 minutes (`... break_glass unlock --username <name>` on the server lifts it).
+Do not turn on `DEV_LOGIN`: settings refuse it outside local.
 
 ## 6. A credential may have leaked
 

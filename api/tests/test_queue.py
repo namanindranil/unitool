@@ -24,9 +24,8 @@ def qdb(app):
 
 def _queued(db, user_email, n=1):
     from platform_api.db import Conversation, Run, User
-    user = db.query(User).filter_by(email=user_email).first() or User(email=user_email, name=user_email)
-    db.add(user)
-    db.flush()
+    from tests.conftest import new_user
+    user = db.query(User).filter_by(email=user_email).first() or new_user(db, user_email)
     ids = []
     for _ in range(n):
         conv = Conversation(user_id=user.id, skill_id="qna", title="q")

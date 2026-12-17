@@ -106,6 +106,17 @@ def client_for(app):
         c.__exit__(None, None, None)
 
 
+def new_user(db, email, name="", **kw):
+    """A user row for tests, in the Unassigned team unless team_id is given."""
+    from platform_api.db import User
+    from platform_api.services.teams import unassigned_team
+    kw.setdefault("team_id", unassigned_team(db).id)
+    u = User(email=email, name=name or email, **kw)
+    db.add(u)
+    db.flush()
+    return u
+
+
 def with_csrf(c):
     """Send the CSRF token from the us_csrf cookie on every request, as the web app does."""
     def add_token(request):

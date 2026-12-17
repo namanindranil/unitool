@@ -4,11 +4,16 @@ export type Skill = {
   starterPrompts: string[]; available: boolean; granted: boolean; requested: boolean; model: string; effort: string;
   recommendedModel: string; everyone: boolean;
 };
+export type Role = "member" | "team_admin" | "super_admin";
+export type TeamRef = { id: number; name: string; system: boolean };
 export type Me = {
-  id: number; email: string; name: string; picture: string; isAdmin: boolean; role: { id: number; name: string } | null;
+  id: number; email: string; name: string; picture: string; role: Role; isAdmin: boolean; isTeamAdmin: boolean;
+  locked: boolean; team: TeamRef | null;
   skills: string[]; extraSkills: string[]; jira: { connected: boolean; displayName: string; email: string };
   kapture: { connected: boolean; username: string; displayName: string };
+  breakGlassLastUse?: { username: string; at: string } | null;
 };
+export const ROLE_LABEL: Record<Role, string> = { member: "Member", team_admin: "Team admin", super_admin: "Super admin" };
 export type RunEventT = { id?: number; kind: string; text?: string; category?: string; name?: string; size?: number; tool?: string; runId?: string };
 export type RunT = {
   id: string; status: string; error: string; durationMs: number; costUsd: number; toolCalls: number; guardBlocks: number;

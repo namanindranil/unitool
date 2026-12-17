@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from platform_api.config import Settings
 from platform_api.db import User, audit, now
+from platform_api.services.teams import unassigned_team
 from platform_api.web_security import ensure_csrf
 
 
@@ -21,12 +22,12 @@ def sign_in(db: Session, s: Settings, request: Request, email: str, name: str, p
         raise HTTPException(403, f"Only @{s.allowed_domain} accounts can sign in")
     user = db.scalar(select(User).where(User.email == email))
     if user is None:
-        user = User(email=email, name=name or email.split("@")[0])
+        user = User(email=email, name=name or email.split("@")[0], team_id=unassigned_team(db).id, role="member")
         db.add(user)
     if user.disabled:
         raise HTTPException(403, "Your account is disabled. Ask an admin.")
     if email in s.admin_emails:
-        user.is_admin = True
+        user.role = "super_admin"            # pinned by configuration
     user.name = name or user.name
     user.picture = picture or user.picture
     user.last_seen_at = now()

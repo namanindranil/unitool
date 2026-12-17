@@ -15,18 +15,20 @@ def api_routes(routes):
 
 
 def _user(**kw):
-    from platform_api.db import User
-    u = User(id=kw.pop("id", 1), email="u@unicommerce.com", name="U", is_admin=kw.pop("is_admin", False),
-             disabled=kw.pop("disabled", False))
+    from platform_api.db import Team, User
+    team = kw.pop("team", None) or Team(id=kw.pop("team_id", 10), name="Ops", system=False)
+    team.tools = kw.pop("team_tools", [])
+    u = User(id=kw.pop("id", 1), email="u@unicommerce.com", name="U", role=kw.pop("role", "member"),
+             disabled=kw.pop("disabled", False), team_id=team.id)
+    u.team = team
     u.extra_skills = []
-    u.role = None
     return u
 
 
 def test_policy_rules():
     from platform_api.db import Conversation, Proposal
     from platform_api.policy import Action, can
-    member, admin, gone = _user(), _user(id=2, is_admin=True), _user(id=3, is_admin=True, disabled=True)
+    member, admin, gone = _user(), _user(id=2, role="super_admin"), _user(id=3, role="super_admin", disabled=True)
     assert can(admin, Action.ADMIN_USERS) and not can(member, Action.ADMIN_USERS)
     assert not can(gone, Action.ADMIN_USERS)                      # disabled admins can do nothing
     own = Conversation(user_id=1, skill_id="qna", archived=False)
