@@ -260,6 +260,19 @@ Team admins (and super admins) build tools in the app, under **Admin → Tools �
    and made live, optionally for the whole team.
 5. **Roll back.** Any earlier version can be made live again from the tool's Versions list.
 
+**Tools built in the app live in the database, not in git.** To keep a reviewed copy in the repository, export the
+live versions and commit them like any other change:
+
+```bash
+cd api && .venv/bin/python -m platform_api.services.tool_import export --all
+```
+
+It writes `tools/<id>.yaml` and `playbooks/<id>/` only where they differ from the live version, and keeps a
+hand-written manifest (and its comments) when it already says the same thing. It never deletes: files the live
+version doesn't have are listed, and removed only with `--prune`. Settings managed in the app (owner, who may use the
+tool, shares, Claude access and key, caps, allowed models) are not exported. Exporting and then publishing gives
+back the same version.
+
 ## Connectors
 
 - **Requests:** team admins request a connector on **Admin → Connectors**: an `https://` MCP server run by a known

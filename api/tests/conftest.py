@@ -33,6 +33,10 @@ def env(tmp_path_factory):
     (oncall / "debug-oncall" / "SKILL.md").write_text("# oncall test playbook\n")
     (oncall / "production-server-debug").mkdir(parents=True)
     (oncall / "production-server-debug" / "SKILL.md").write_text("# production-server-debug test playbook\n")
+    tools = tmp / "tools"                        # a copy, so tests that export tools never touch the repository
+    tools.mkdir()
+    for f in (ROOT / "tools").glob("*.yaml"):
+        (tools / f.name).write_text(f.read_text())
     origin = tmp / "origin"
     origin.mkdir()
     git = ["git", "-c", "user.email=t@t", "-c", "user.name=t", "-C", str(origin)]
@@ -45,7 +49,7 @@ def env(tmp_path_factory):
     os.environ.update({
         "DATA_DIR": str(tmp / "data"), "SECRET_KEY": "test-secret", "ENC_KEY": Fernet.generate_key().decode(),
         "DEV_LOGIN": "1", "ADMIN_EMAILS": "boss@unicommerce.com", "CLAUDE_BIN": str(API / "tests" / "fake_claude.py"),
-        "PLAYBOOKS_DIR": str(playbooks), "REPOS_FILE": str(repos),
+        "PLAYBOOKS_DIR": str(playbooks), "REPOS_FILE": str(repos), "TOOLS_DIR": str(tools),
         "FAKE_CLAUDE_LOG": str(tmp / "argv.jsonl"), "HOME": str(home), "WORKERS": "2", "WEB_DIST": str(tmp / "nodist"),
         "ENV": "test",
     })

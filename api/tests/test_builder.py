@@ -251,3 +251,51 @@ def test_the_builder_follows_the_release(app):
         assert tool_import.ensure_builder(db) is None                     # unchanged release: no new version
         v = db.get(ToolVersion, row.current_version_id)
         assert "draft_get" in v.files["SKILL.md"]
+
+
+def test_exporting_a_built_tool_round_trips_through_publish(ops, env, monkeypatch):
+    import yaml
+
+    from platform_api.config import get_settings
+    from platform_api.db import SessionLocal
+    from platform_api.services.tool_import import export_to_files, main, publish_from_files
+    from platform_api.tools import load_tools
+    boss, team, admin, member, tid = ops
+    admin.post("/api/tools", json={"id": tid, "name": "Returns helper"})
+    admin.put(f"/api/tools/{tid}/draft/files", json={"path": f"{tid}/SKILL.md", "content": SKILL})
+    admin.put(f"/api/tools/{tid}/draft/files", json={"path": "lookups/SKILL.md", "content": SKILL + "Lookups.\n"})
+    admin.put(f"/api/tools/{tid}/draft/files", json={"path": "lookups/screens.txt", "content": "Orders > Returns"})
+    admin.patch(f"/api/tools/{tid}/draft", json={"description": "Return orders, explained", "knowledge": "none",
+                                                 "starterPrompts": ["Why was RO-1 rejected?"]})
+    admin.patch(f"/api/tools/{tid}", json={"claudeMode": "user_login"})
+    with SessionLocal() as db, pytest.raises(KeyError, match="never been published"):
+        export_to_files(db, get_settings(), tid)
+    assert admin.post(f"/api/tools/{tid}/publish", json={}).json()["version"] == 1
+    s = get_settings()
+    with SessionLocal() as db:
+        out = export_to_files(db, s, tid)
+        assert out.version == 1 and set(out.written) == {f"{tid}/SKILL.md", "lookups/SKILL.md", "lookups/screens.txt",
+                                                          f"{tid}.yaml"}
+        assert export_to_files(db, s, tid).written == []                     # nothing changed: nothing rewritten
+    doc = yaml.safe_load((env / "tools" / f"{tid}.yaml").read_text())
+    assert doc["skills"] == [{"name": "lookups", "path": f"${{PLAYBOOKS_DIR}}/{tid}/lookups"},
+                             {"name": tid, "path": f"${{PLAYBOOKS_DIR}}/{tid}/{tid}"}]
+    assert doc["knowledge"] == "none" and doc["starter_prompts"] == ["Why was RO-1 rejected?"]
+    assert not {"claude_mode", "claude_key", "per_user_monthly_cap", "tool_monthly_cap", "allowed_models",
+                "owner_team", "everyone"} & set(doc)                                     # app settings stay in the app
+    assert load_tools(s)[tid].available
+    # a manifest someone has annotated by hand is kept as long as it says the same thing
+    manifest = env / "tools" / f"{tid}.yaml"
+    manifest.write_text("# Reviewed by tech.\n" + manifest.read_text().replace("effort: medium", "effort: medium   # ok"))
+    with SessionLocal() as db:
+        assert f"{tid}.yaml" in export_to_files(db, s, tid).unchanged
+    assert manifest.read_text().startswith("# Reviewed by tech.")
+    with SessionLocal() as db:
+        assert publish_from_files(db, s, tid) is None                         # the export is the live version
+    # a stray file is listed, and deleted only with --prune
+    stray = env / "playbooks" / tid / "old.md"
+    stray.write_text("old")
+    with SessionLocal() as db:
+        assert export_to_files(db, s, tid).extra == ["old.md"] and stray.exists()
+    assert main(["export", tid, "--prune"]) == 0 and not stray.exists()
+    assert main(["export", "builder"]) == 1 and main(["export", "nope"]) == 1
