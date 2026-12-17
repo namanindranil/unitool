@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from xml.sax.saxutils import escape
 
-from sqlalchemy import or_, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from platform_api.db import KbFact, KbLink, KbNote, RunEvent, now
@@ -262,27 +262,57 @@ def _ticket_type(ref: str) -> str:
     return "kapture" if ref.startswith("UC") else "jira"
 
 
-# ---------- search (SQLite FTS5; LIKE fallback elsewhere) ----------
+# ---------- search: SQLite FTS5 (pilot, tests) or Postgres full-text (kb_search, from migration 0002) ----------
 
 def _is_sqlite(db: Session) -> bool:
     return db.get_bind().dialect.name == "sqlite"
 
 
+def _index_table(db: Session) -> str:
+    return "kb_fts" if _is_sqlite(db) else "kb_search"
+
+
 def ensure_index(db: Session) -> None:
+    """Create the SQLite FTS table if needed, and rebuild the index when it is empty but notes exist (for example
+    right after copying a database to Postgres)."""
     if _is_sqlite(db):
         db.execute(text("CREATE VIRTUAL TABLE IF NOT EXISTS kb_fts USING fts5(slug UNINDEXED, title, content, "
                         "tokenize='unicode61 tokenchars ''_-''')"))
         db.commit()
+    indexed = db.execute(text(f"SELECT count(*) FROM {_index_table(db)}")).scalar() or 0  # noqa: S608 - fixed name
+    if not indexed and db.scalar(select(func.count()).select_from(KbNote)):
+        reindex_all(db)
+
+
+def reindex_all(db: Session) -> int:
+    notes = db.scalars(select(KbNote)).all()
+    for n in notes:
+        index_note(db, n)
+    db.commit()
+    return len(notes)
 
 
 def index_note(db: Session, note: KbNote) -> None:
-    if not _is_sqlite(db):
-        return
     facts = " ".join(f.text + " " + f.source_ref + " " + f.anchor for f in db.scalars(
         select(KbFact).where(KbFact.note_id == note.id, KbFact.status.in_(["active", "stale"]))))
-    db.execute(text("DELETE FROM kb_fts WHERE slug = :s"), {"s": note.slug})
-    db.execute(text("INSERT INTO kb_fts(slug, title, content) VALUES (:s, :t, :c)"),
-               {"s": note.slug, "t": note.title, "c": f"{note.summary} {note.body[:40000 if note.type == 'doc' else 4000]} {facts}"})
+    params = {"s": note.slug, "t": note.title,
+              "c": f"{note.summary} {note.body[:40000 if note.type == 'doc' else 4000]} {facts}"}
+    if _is_sqlite(db):
+        db.execute(text("DELETE FROM kb_fts WHERE slug = :s"), {"s": note.slug})
+        db.execute(text("INSERT INTO kb_fts(slug, title, content) VALUES (:s, :t, :c)"), params)
+    else:
+        db.execute(text("INSERT INTO kb_search (slug, title, content) VALUES (:s, :t, :c) "
+                        "ON CONFLICT (slug) DO UPDATE SET title = EXCLUDED.title, content = EXCLUDED.content"), params)
+
+
+# Postgres rank weights for D, C, B, A: the title (A) counts five times the body (B), as bm25(0, 5, 1) does on SQLite.
+_PG_WEIGHTS = "'{0.1, 0.2, 0.2, 1.0}'::float4[]"
+
+
+def _pg_any_word(words: list[str]) -> tuple[str, dict[str, str]]:
+    """A tsquery matching any of the words, built only from bound parameters."""
+    parts = [f"plainto_tsquery('simple', :w{i})" for i in range(len(words))]
+    return "(" + " || ".join(parts) + ")", {f"w{i}": w for i, w in enumerate(words)}
 
 
 def search(db: Session, query: str, limit: int = 5, types: list[str] | None = None) -> list[KbNote]:
@@ -297,8 +327,13 @@ def search(db: Session, query: str, limit: int = 5, types: list[str] | None = No
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
         out = [notes[s] for s in slugs if s in notes]
     else:
-        conds = [or_(KbNote.title.ilike(f"%{w}%"), KbNote.summary.ilike(f"%{w}%")) for w in words]
-        out = list(db.scalars(select(KbNote).where(or_(*conds), KbNote.archived == False).limit(limit * 3)))  # noqa: E712
+        tsq, params = _pg_any_word(words)
+        rows = db.execute(text(f"WITH q AS (SELECT {tsq} AS q) SELECT slug FROM kb_search, q "  # noqa: S608 - placeholders only
+                               f"WHERE tsv @@ q.q ORDER BY ts_rank({_PG_WEIGHTS}, tsv, q.q) DESC LIMIT :n"),
+                          {**params, "n": limit * 3}).all()
+        slugs = [r[0] for r in rows]
+        notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
+        out = [notes[s] for s in slugs if s in notes]
     if types:
         out = [n for n in out if n.type in types]
     return out[:limit]
@@ -460,13 +495,23 @@ def admin_search(db: Session, query: str, limit: int = 20) -> list[dict]:
     for n in sorted(titled, key=lambda n: (not n.title.lower().startswith(q.lower()), len(n.title))):
         add(n, "title")
     words = [w for w in re.findall(r"[A-Za-z0-9_]+", q) if w][:8]
-    if len(hits) < limit and words and _is_sqlite(db):
-        match = " AND ".join('"' + w + '"*' for w in words)
+    if len(hits) < limit and words:
         try:
-            rows = db.execute(text("SELECT slug, snippet(kb_fts, 2, :a, :b, '…', 14) FROM kb_fts WHERE kb_fts MATCH :m "
-                                   "ORDER BY bm25(kb_fts, 0, 5.0, 1.0) LIMIT :n"),
-                              {"a": HL_START, "b": HL_END, "m": match, "n": limit * 3}).all()
-        except Exception:      # an odd query FTS cannot parse: title matches are enough
+            if _is_sqlite(db):
+                match = " AND ".join('"' + w + '"*' for w in words)
+                rows = db.execute(text("SELECT slug, snippet(kb_fts, 2, :a, :b, '…', 14) FROM kb_fts "
+                                       "WHERE kb_fts MATCH :m ORDER BY bm25(kb_fts, 0, 5.0, 1.0) LIMIT :n"),
+                                  {"a": HL_START, "b": HL_END, "m": match, "n": limit * 3}).all()
+            else:
+                # Every word as a prefix, all required. Words are [A-Za-z0-9_]+ only, so to_tsquery cannot choke.
+                prefix = " & ".join(w.lower() + ":*" for w in words)
+                opts = f"StartSel={HL_START}, StopSel={HL_END}, MaxWords=14, MinWords=4, MaxFragments=1"
+                rows = db.execute(text(f"SELECT slug, ts_headline('simple', content, q, :opts) FROM kb_search, "  # noqa: S608
+                                       f"to_tsquery('simple', :p) AS q WHERE tsv @@ q "
+                                       f"ORDER BY ts_rank({_PG_WEIGHTS}, tsv, q) DESC LIMIT :n"),
+                                  {"opts": opts, "p": prefix, "n": limit * 3}).all()
+        except Exception:  # noqa: BLE001 - an odd query the index cannot parse: title matches are enough
+            db.rollback()
             rows = []
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_([r[0] for r in rows]),
                                                                     KbNote.archived == False))}  # noqa: E712

@@ -153,3 +153,21 @@ def test_dev_login_is_off_outside_local_and_test(app, monkeypatch):
     monkeypatch.setattr(auth, "get_settings", lambda: prod_like)
     with TestClient(app) as c:
         assert c.post("/auth/dev-login", json={"email": "x@unicommerce.com"}).status_code == 404
+
+
+def test_audit_rows_cannot_be_changed_on_postgres(app):
+    from fastapi.testclient import TestClient
+    from sqlalchemy import text
+
+    from platform_api.db import Audit, SessionLocal
+    with TestClient(app), SessionLocal() as db:
+        if db.get_bind().dialect.name != "postgresql":
+            pytest.skip("append-only audit is enforced by a Postgres trigger")
+        db.add(Audit(action="test_append_only", target="x"))
+        db.commit()
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(text("UPDATE audit SET target = 'changed' WHERE action = 'test_append_only'"))
+        db.rollback()
+        with pytest.raises(Exception, match="append-only"):
+            db.execute(text("DELETE FROM audit WHERE action = 'test_append_only'"))
+        db.rollback()

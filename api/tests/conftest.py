@@ -45,7 +45,20 @@ def env(tmp_path_factory):
         "DEV_LOGIN": "1", "ADMIN_EMAILS": "boss@unicommerce.com", "CLAUDE_BIN": str(API / "tests" / "fake_claude.py"),
         "PLAYBOOKS_DIR": str(playbooks), "REPOS_FILE": str(repos),
         "FAKE_CLAUDE_LOG": str(tmp / "argv.jsonl"), "HOME": str(home), "WORKERS": "2", "WEB_DIST": str(tmp / "nodist"),
+        "ENV": "test",
     })
+    pg = os.environ.get("DATABASE_URL_FOR_TESTS", "")
+    if pg:
+        # Run the whole suite against Postgres (CI, or locally with docker compose). Start from an empty schema.
+        from sqlalchemy import create_engine, text
+        eng = create_engine(pg)
+        with eng.begin() as conn:
+            conn.execute(text("DROP SCHEMA public CASCADE"))
+            conn.execute(text("CREATE SCHEMA public"))
+        eng.dispose()
+        os.environ["DATABASE_URL"] = pg
+    else:
+        os.environ.pop("DATABASE_URL", None)
     return tmp
 
 
@@ -54,6 +67,14 @@ def app(env):
     sys.path.insert(0, str(API))
     from platform_api.main import app as fastapi_app
     return fastapi_app
+
+
+def pytest_collection_modifyitems(config, items):
+    if os.environ.get("DATABASE_URL_FOR_TESTS"):
+        skip = pytest.mark.skip(reason="SQLite-specific; this run uses Postgres")
+        for item in items:
+            if "sqlite_only" in item.keywords:
+                item.add_marker(skip)
 
 
 @pytest.fixture(autouse=True)

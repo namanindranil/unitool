@@ -45,7 +45,7 @@ log = logging.getLogger("platform.api")
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     S.data_dir.mkdir(parents=True, exist_ok=True)
-    init_db(S.database_url)
+    init_db(S.database_url, migrate=S.migrate_on_start)
     app.state.skills = load_tools(S)
     policy.EVERYONE.clear()
     policy.EVERYONE.update(t.id for t in app.state.skills.values() if t.everyone)

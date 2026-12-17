@@ -50,6 +50,7 @@ class Settings:
     log_format: str = "text"        # text | json
     redis_url: str = ""             # empty: in-process fallbacks (local pilot and tests only)
     session_hours: int = 12
+    migrate_on_start: bool = True   # local and test; staging and production migrate as a deploy step
 
     @property
     def google_enabled(self) -> bool:
@@ -132,6 +133,7 @@ def get_settings() -> Settings:
                                   else "text").strip().lower(),
         redis_url=os.environ.get("REDIS_URL", "").strip(),
         session_hours=int(os.environ.get("SESSION_HOURS", "12")),
+        migrate_on_start=_bool("MIGRATE_ON_START", os.environ.get("ENV", "local") not in ("staging", "production")),
     )
 
 

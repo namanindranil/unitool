@@ -57,11 +57,14 @@ jobs:
         run: pip-audit -r requirements.txt --require-hashes --disable-pip
       - name: Tests (SQLite)
         run: pytest --cov --cov-fail-under=80
-      - name: Tests (Postgres and Redis)
-        run: pytest -m "not sqlite_only"
+      - name: Migrations apply cleanly to an empty Postgres database
+        run: alembic upgrade head
+        env:
+          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
+      - name: Tests (Postgres)
+        run: pytest
         env:
           DATABASE_URL_FOR_TESTS: ${{ env.TEST_DATABASE_URL }}
-          REDIS_URL_FOR_TESTS: ${{ env.TEST_REDIS_URL }}
 
   web:
     name: Web (types, build, audit)

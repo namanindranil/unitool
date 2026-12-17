@@ -8,7 +8,6 @@ import threading
 import traceback
 
 from platform_api import knowledge
-from platform_api.services import tool_settings
 from platform_api.config import Settings
 from platform_api.db import (
     Conversation,
@@ -25,6 +24,7 @@ from platform_api.db import (
 from platform_api.repos import Repo
 from platform_api.runner import RunError, catalog_server_names, run_turn
 from platform_api.security import Vault
+from platform_api.services import tool_settings
 from platform_api.tools import Tool as Skill
 
 log = logging.getLogger("platform.worker")
