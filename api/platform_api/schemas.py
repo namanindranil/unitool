@@ -27,29 +27,41 @@ class KaptureConnect(BaseModel):
     password: str = Field(min_length=1, max_length=500)
 
 
+ROLE_PATTERN = "^(member|team_admin|super_admin)$"
+
+
 class AdminUserIn(BaseModel):
     email: str = Field(max_length=200)
     name: str = Field(default="", max_length=200)
-    roleId: int | None = None
-    isAdmin: bool = False
+    teamId: int | None = None
+    role: str = Field(default="member", pattern=ROLE_PATTERN)
 
 
 class AdminUserPatch(BaseModel):
-    roleId: int | None = None
-    clearRole: bool = False
-    isAdmin: bool | None = None
+    teamId: int | None = None
+    role: str | None = Field(default=None, pattern=ROLE_PATTERN)
     disabled: bool | None = None
     extraSkills: list[str] | None = None
 
 
-class RoleIn(BaseModel):
+class TeamIn(BaseModel):
     name: str = Field(min_length=1, max_length=80)
     description: str = Field(default="", max_length=300)
-    skills: list[str] = []
+    tools: list[str] = []
+
+
+class TeamPatch(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=80)
+    description: str | None = Field(default=None, max_length=300)
+    tools: list[str] | None = None
+
+
+class MemberIn(BaseModel):
+    userId: int
 
 
 class Decision(BaseModel):
-    decision: str = Field(pattern="^(grant_user|grant_role|decline)$")
+    decision: str = Field(pattern="^(grant_user|grant_team|decline)$")
 
 
 class ToolModelIn(BaseModel):
@@ -83,6 +95,12 @@ class KbNotePatch(BaseModel):
 
 class KbFactPatch(BaseModel):
     status: str = Field(pattern="^(active|archived)$")
+
+
+class BreakGlassLogin(BaseModel):
+    username: str = Field(min_length=1, max_length=60)
+    password: str = Field(min_length=1, max_length=500)
+    code: str = Field(min_length=6, max_length=10)
 
 
 class DevLogin(BaseModel):

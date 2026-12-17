@@ -151,7 +151,10 @@ def get_settings() -> Settings:
         enc_key=enc,
         base_url=os.environ.get("BASE_URL", "http://localhost:8000").rstrip("/"),
         allowed_domain=os.environ.get("ALLOWED_DOMAIN", "unicommerce.com").lower(),
-        admin_emails=frozenset(e.strip().lower() for e in os.environ.get("ADMIN_EMAILS", "").split(",") if e.strip()),
+        # SUPER_ADMIN_EMAILS (ADMIN_EMAILS is the pilot's older name for it): always super admins, cannot be
+        # demoted in the app, so there is always a way back in.
+        admin_emails=frozenset(e.strip().lower() for e in (os.environ.get("SUPER_ADMIN_EMAILS")
+                                                            or os.environ.get("ADMIN_EMAILS", "")).split(",") if e.strip()),
         google_client_id=os.environ.get("GOOGLE_CLIENT_ID", ""),
         google_client_secret=os.environ.get("GOOGLE_CLIENT_SECRET", ""),
         dev_login=_bool("DEV_LOGIN"),

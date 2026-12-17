@@ -1,4 +1,8 @@
-"""Usage and audit reports for admins."""
+"""Usage and audit reports.
+
+Super admins see every team; team admins see their own team. Nobody sees chat text or titles here: usage per chat is
+reported by chat id, tool, person, turns and cost only.
+"""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -30,21 +34,34 @@ def _add(acc: dict[str, Any], r: Run) -> None:
 
 
 def _user_ref(u: User) -> dict[str, Any]:
-    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role.name if u.role else None}
+    return {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "team": u.team.name if u.team else None}
 
 
-def usage(db: Session, tools: dict[str, Tool], days: int) -> dict[str, Any]:
+def usage(db: Session, tools: dict[str, Tool], days: int, team_id: int | None = None) -> dict[str, Any]:
+    """Usage over `days`, for one team (team_id) or everyone."""
     days = max(1, min(days, 365))
     since = now() - timedelta(days=days)
-    runs = db.scalars(select(Run).where(Run.created_at >= since)).all()
-    users = {u.id: u for u in db.scalars(select(User))}
-    approvals = db.scalars(select(Proposal).where(Proposal.created_at >= since)).all()
+    user_q = select(User) if team_id is None else select(User).where(User.team_id == team_id)
+    users = {u.id: u for u in db.scalars(user_q)}
+    run_q = select(Run).where(Run.created_at >= since)
+    prop_q = select(Proposal).where(Proposal.created_at >= since)
+    if team_id is not None:
+        run_q = run_q.where(Run.user_id.in_(list(users) or [-1]))
+        prop_q = prop_q.where(Proposal.user_id.in_(list(users) or [-1]))
+    runs = db.scalars(run_q).all()
+    approvals = db.scalars(prop_q).all()
 
     total = _blank()
     by_user: dict[int, dict[str, Any]] = {}
     by_tool: dict[str, dict[str, Any]] = {}
     by_day: dict[str, dict[str, Any]] = {}
+    by_chat: dict[str, dict[str, Any]] = {}
     for r in runs:
+        bc = by_chat.setdefault(r.conversation_id, {**_blank(), "userId": r.user_id, "skillId": r.skill_id,
+                                                    "lastRunAt": None})
+        _add(bc, r)
+        if bc["lastRunAt"] is None or r.created_at > bc["lastRunAt"]:
+            bc["lastRunAt"] = r.created_at
         _add(total, r)
         bu = by_user.setdefault(r.user_id, {**_blank(), "skills": {}, "lastRunAt": None})
         _add(bu, r)
@@ -75,6 +92,13 @@ def usage(db: Session, tools: dict[str, Tool], days: int) -> dict[str, Any]:
         "bySkill": [{"skillId": sid, "name": tool_name(sid), **acc}
                     for sid, acc in sorted(by_tool.items(), key=lambda kv: -float(kv[1]["costUsd"]))],
         "byDay": [{"day": d, **acc} for d, acc in sorted(by_day.items())],
+        # Per chat: who, which tool, how much. Never the chat's title or text.
+        "byChat": sorted([{"chatId": cid, "user": _user_ref(users[acc["userId"]]) if acc["userId"] in users else None,
+                           "skillId": acc["skillId"], "tool": tool_name(acc["skillId"]),
+                           **{k: v for k, v in acc.items() if k not in ("userId", "skillId", "lastRunAt")},
+                           "lastRunAt": iso(acc["lastRunAt"])}
+                          for cid, acc in by_chat.items()], key=lambda x: -float(x["costUsd"]))[:200],
+        "teamId": team_id,
     }
 
 

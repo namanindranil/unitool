@@ -53,7 +53,8 @@ def current_user(request: Request, db: Session = Depends(get_db)) -> User:
     """
     uid = request.session.get("uid")
     issued = request.session.get("iat")
-    if uid and (not isinstance(issued, int) or time.time() - issued > get_settings().session_hours * 3600):
+    hours = min(get_settings().session_hours, int(request.session.get("max_h") or 24))   # break-glass: 1 hour
+    if uid and (not isinstance(issued, int) or time.time() - issued > hours * 3600):
         request.session.clear()
         raise HTTPException(401, "Your session has expired. Sign in again.")
     user = db.get(User, uid) if uid else None

@@ -1,7 +1,17 @@
 """Who may do what. Every permission decision in the API goes through this module.
 
-Deny by default: an action that is not listed here is refused. Routers call `require(...)`; services may call
-`can(...)` when they need a yes/no answer. Phase 1 (teams and team admins) extends the rules here and nowhere else.
+Roles: member, team admin (of their own team), super admin (everything). Deny by default: an action not listed here
+is refused. Routers call `require(...)`; services may call `can(...)` for a yes/no answer.
+
+| Action                     | Member   | Team admin          | Super admin |
+|----------------------------|----------|---------------------|-------------|
+| use a tool                 | granted  | granted             | all         |
+| own chats and drafts       | own      | own                 | own         |
+| open the admin area        | no       | yes                 | yes         |
+| see a team, its members    | no       | own team            | any         |
+| move people in or out      | no       | own team <-> Unassigned | any     |
+| see usage (no chat text)   | no       | own team            | all         |
+| teams, roles, tools, keys, knowledge, audit | no | no       | yes         |
 """
 from __future__ import annotations
 
@@ -10,7 +20,7 @@ from enum import Enum
 
 from fastapi import HTTPException
 
-from platform_api.db import Conversation, Proposal, User
+from platform_api.db import Conversation, Proposal, Team, User
 
 EVERYONE: set[str] = set()      # tool ids open to every signed-in user (filled at startup from the manifests)
 
@@ -20,30 +30,45 @@ class Action(str, Enum):
     CONVERSATION_READ = "conversation.read"
     CONVERSATION_WRITE = "conversation.write"
     PROPOSAL_DECIDE = "proposal.decide"
-    ADMIN_USERS = "admin.users"
+    ADMIN_AREA = "admin.area"                 # open the admin pages at all
+    TEAM_VIEW = "team.view"                   # a team, its members, its access requests
+    TEAM_MEMBERS = "team.members"             # move people between this team and Unassigned
+    TEAM_REPORTS = "team.reports"             # a team's usage and cost, never chat text
+    ADMIN_USERS = "admin.users"               # roles, disabling, per-user grants, access decisions
+    ADMIN_TEAMS = "admin.teams"               # create, rename, delete teams; set their tools
     ADMIN_TOOLS = "admin.tools"
-    ADMIN_REPORTS = "admin.reports"
+    ADMIN_REPORTS = "admin.reports"           # every team's usage, and the audit log
     ADMIN_KNOWLEDGE = "admin.knowledge"
 
 
-_ADMIN_ACTIONS = {Action.ADMIN_USERS, Action.ADMIN_TOOLS, Action.ADMIN_REPORTS, Action.ADMIN_KNOWLEDGE}
+_SUPER_ONLY = {Action.ADMIN_USERS, Action.ADMIN_TEAMS, Action.ADMIN_TOOLS, Action.ADMIN_REPORTS,
+               Action.ADMIN_KNOWLEDGE}
+_TEAM_SCOPED = {Action.TEAM_VIEW, Action.TEAM_MEMBERS, Action.TEAM_REPORTS}
 
 
 def allowed_tool_ids(user: User, all_ids: Iterable[str]) -> list[str]:
-    """Tool ids this user may use. Admins: all. Others: their role's tools, their own grants, and open tools."""
+    """Tool ids this user may use. Super admins: all. Others: their team's tools, their own grants, open tools."""
     ids = list(all_ids)
-    if user.is_admin:
+    if user.is_super_admin:
         return ids
-    granted = ({rs.skill_id for rs in (user.role.skills if user.role else [])}
-               | {us.skill_id for us in user.extra_skills} | EVERYONE)
+    team_tools = {t.tool_id for t in (user.team.tools if user.team else [])}
+    granted = team_tools | {us.skill_id for us in user.extra_skills} | EVERYONE
     return [i for i in ids if i in granted]
 
 
 def can(user: User, action: Action, resource: object = None, *, tool_ids: Iterable[str] = ()) -> bool:
     if user.disabled:
         return False
-    if action in _ADMIN_ACTIONS:
-        return bool(user.is_admin)
+    if action in _SUPER_ONLY:
+        return user.is_super_admin
+    if action is Action.ADMIN_AREA:
+        return user.is_super_admin or user.is_team_admin
+    if action in _TEAM_SCOPED:
+        if not isinstance(resource, Team):
+            return False
+        if user.is_super_admin:
+            return True
+        return user.is_team_admin and resource.id == user.team_id and not resource.system
     if action is Action.TOOL_USE:
         return isinstance(resource, str) and resource in allowed_tool_ids(user, tool_ids)
     if action in (Action.CONVERSATION_READ, Action.CONVERSATION_WRITE):
@@ -64,4 +89,8 @@ def require(user: User, action: Action, resource: object = None, *, tool_ids: It
         raise HTTPException(404, "Draft not found")
     if action is Action.TOOL_USE:
         raise HTTPException(403, "You do not have access to this tool")
-    raise HTTPException(403, "Admins only")
+    if action in _TEAM_SCOPED:
+        raise HTTPException(403, "Only this team's admins can do that")
+    if action is Action.ADMIN_AREA:
+        raise HTTPException(403, "Admins only")
+    raise HTTPException(403, "Super admins only")

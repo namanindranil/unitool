@@ -44,16 +44,15 @@ def test_tampering_and_key_slot_swaps_are_detected():
 def test_rotation_reseals_with_the_newest_key(app):
     from fastapi.testclient import TestClient
 
-    from platform_api.db import JiraCredential, KaptureCredential, SessionLocal, User
+    from platform_api.db import JiraCredential, KaptureCredential, SessionLocal
     from platform_api.rotate_keys import rotate
     from platform_api.security import Vault
     old, new = keys()
     with TestClient(app):
         pass
     with SessionLocal() as db:
-        u = User(email="rot@unicommerce.com", name="R")
-        db.add(u)
-        db.flush()
+        from tests.conftest import new_user
+        u = new_user(db, "rot@unicommerce.com", "R")
         legacy = Fernet(old.encode()).encrypt(b"kap-pass").decode()
         db.add(KaptureCredential(user_id=u.id, username="rot", password_enc=legacy))
         db.add(JiraCredential(user_id=u.id, email="rot@unicommerce.com", token_enc=Vault(old).seal("jira-tok")))

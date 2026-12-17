@@ -6,9 +6,11 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy.orm import Session
 
+from platform_api import break_glass
 from platform_api.config import get_settings
-from platform_api.deps import get_db
-from platform_api.schemas import DevLogin
+from platform_api.deps import get_db, vault
+from platform_api.schemas import BreakGlassLogin, DevLogin
+from platform_api.security import Vault
 from platform_api.services.accounts import sign_in
 
 router = APIRouter(tags=["auth"])
@@ -79,6 +81,25 @@ def dev_login(body: DevLogin, request: Request, db: Session = Depends(get_db)) -
         raise HTTPException(404, "Not found")
     user = sign_in(db, s, request, body.email, body.name, method="dev")
     return {"ok": True, "id": user.id}
+
+
+@router.post("/auth/break-glass")
+def break_glass_login(body: BreakGlassLogin, request: Request, db: Session = Depends(get_db),
+                      v: Vault = Depends(vault)) -> dict:
+    """Emergency sign-in when Google is down (see break_glass.py). Every failure gives the same answer."""
+    ip = request.client.host if request.client else ""
+    try:
+        user = break_glass.verify(db, v, body.username, body.password, body.code, ip)
+    except break_glass.SignInFailed:
+        raise HTTPException(401, "Sign-in failed. Check the username, password and code, or wait if the account "
+                                 "is locked.") from None
+    import time
+
+    from platform_api.web_security import ensure_csrf
+    request.session.clear()
+    request.session.update({"uid": user.id, "iat": int(time.time()), "max_h": break_glass.SESSION_HOURS, "bg": True})
+    ensure_csrf(request.session)
+    return {"ok": True}
 
 
 @router.post("/auth/logout")

@@ -34,18 +34,26 @@ class Base(DeclarativeBase):
     pass
 
 
-class Role(Base):
-    __tablename__ = "roles"
+ROLES = ("member", "team_admin", "super_admin")
+UNASSIGNED_TEAM = "Unassigned"
+
+
+class Team(Base):
+    """A group of users. Every user is in exactly one team; new users start in the system team "Unassigned"."""
+    __tablename__ = "teams"
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(String(80), unique=True)
     description: Mapped[str] = mapped_column(String(300), default="")
-    skills: Mapped[list[RoleSkill]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+    system: Mapped[bool] = mapped_column(Boolean, default=False)     # "Unassigned": cannot be renamed or deleted
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
+    tools: Mapped[list[TeamTool]] = relationship(cascade="all, delete-orphan", lazy="selectin")
 
 
-class RoleSkill(Base):
-    __tablename__ = "role_skills"
-    role_id: Mapped[int] = mapped_column(ForeignKey("roles.id", ondelete="CASCADE"), primary_key=True)
-    skill_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+class TeamTool(Base):
+    """A tool every member of the team may use."""
+    __tablename__ = "team_tools"
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), primary_key=True)
+    tool_id: Mapped[str] = mapped_column(String(40), primary_key=True)
 
 
 class User(Base):
@@ -54,13 +62,36 @@ class User(Base):
     email: Mapped[str] = mapped_column(String(200), unique=True, index=True)
     name: Mapped[str] = mapped_column(String(200), default="")
     picture: Mapped[str] = mapped_column(String(500), default="")
-    is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
+    role: Mapped[str] = mapped_column(String(20), default="member")    # member | team_admin | super_admin
     disabled: Mapped[bool] = mapped_column(Boolean, default=False)
-    role_id: Mapped[int | None] = mapped_column(ForeignKey("roles.id", ondelete="SET NULL"), nullable=True)
+    team_id: Mapped[int] = mapped_column(ForeignKey("teams.id"), index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    role: Mapped[Role | None] = relationship(lazy="selectin")
+    team: Mapped[Team] = relationship(lazy="selectin")
     extra_skills: Mapped[list[UserSkill]] = relationship(cascade="all, delete-orphan", lazy="selectin")
+
+    @property
+    def is_super_admin(self) -> bool:
+        return self.role == "super_admin"
+
+    @property
+    def is_team_admin(self) -> bool:
+        return self.role == "team_admin"
+
+
+class BreakGlassAccount(Base):
+    """Emergency sign-in for when Google sign-in is down. Created only with a command on the server."""
+    __tablename__ = "break_glass_accounts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    username: Mapped[str] = mapped_column(String(60), unique=True)
+    password_hash: Mapped[str] = mapped_column(String(200))           # argon2id
+    totp_secret_enc: Mapped[str] = mapped_column(Text)                # sealed by the vault
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_totp_step: Mapped[int] = mapped_column(Integer, default=0)   # a code is accepted once
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
 class UserSkill(Base):
@@ -323,13 +354,26 @@ def upgrade_schema() -> None:
     assert _engine is not None, "init_db() first"
     tables = set(inspect(_engine).get_table_names())
     cfg = _alembic_config()
-    with _engine.begin() as conn:
-        cfg.attributes["connection"] = conn
-        if "users" in tables and "alembic_version" not in tables:
-            # The pilot database predates migrations: add the columns it gained by hand, then mark it as baseline.
-            _add_pilot_columns(conn)
-            command.stamp(cfg, BASELINE_REVISION)
-        command.upgrade(cfg, "head")
+    sqlite = _engine.dialect.name == "sqlite"
+    with _engine.connect() as conn:
+        if sqlite:
+            # SQLite rebuilds a table to change its columns. With foreign keys on, dropping the old copy would
+            # cascade-delete every row that references it, so migrations run with them off and are checked after.
+            conn.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            conn.commit()
+        with conn.begin():
+            cfg.attributes["connection"] = conn
+            if "users" in tables and "alembic_version" not in tables:
+                # The pilot database predates migrations: add the columns it gained by hand, then mark it baseline.
+                _add_pilot_columns(conn)
+                command.stamp(cfg, BASELINE_REVISION)
+            command.upgrade(cfg, "head")
+        if sqlite:
+            broken = conn.exec_driver_sql("PRAGMA foreign_key_check").fetchall()
+            conn.exec_driver_sql("PRAGMA foreign_keys=ON")
+            conn.commit()
+            if broken:
+                raise SchemaOutOfDate(f"foreign key check failed after migrating: {broken[:5]}")
 
 
 def _add_pilot_columns(conn) -> None:
