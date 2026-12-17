@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
 
-from sqlalchemy import func, select, text, update
+from sqlalchemy import DateTime, bindparam, func, select, text, update
 from sqlalchemy.orm import Session
 
 from platform_api.db import Run, RunEvent, now
@@ -90,7 +90,9 @@ def claim_next(db: Session, worker_id: str, per_user_limit: int = PER_USER_RUNNI
     token = secrets.token_urlsafe(32)
     params = {"w": worker_id, "now": now(), "h": hash_token(token), "lim": per_user_limit}
     sql = _CLAIM_POSTGRES if db.get_bind().dialect.name == "postgresql" else _CLAIM_SQLITE
-    row = db.execute(text(sql), params).first()
+    # Typed bind so SQLAlchemy converts the timestamp (Python 3.12 deprecates sqlite3's default datetime adapter).
+    stmt = text(sql).bindparams(bindparam("now", type_=DateTime(timezone=True)))
+    row = db.execute(stmt, params).first()
     db.commit()
     return Claimed(run_id=row[0], token=token) if row else None
 

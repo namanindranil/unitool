@@ -243,8 +243,8 @@ def _safe(fn: Any) -> Any:
 
 
 def main() -> None:
-    from mcp.server.fastmcp import FastMCP
-    server = FastMCP("atlassian")
+    from mcp.server.mcpserver import MCPServer  # mcp 2.x (FastMCP in 1.x)
+    server = MCPServer("atlassian")
     for fn in TOOLS:
         server.tool()(_safe(fn))
     server.run()

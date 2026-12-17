@@ -8,9 +8,9 @@ import re
 import urllib.error
 import urllib.request
 
-from mcp.server.fastmcp import FastMCP
+from mcp.server.mcpserver import MCPServer  # mcp 2.x (FastMCP in 1.x)
 
-mcp = FastMCP("platform")
+mcp = MCPServer("platform")
 KEY = re.compile(r"^[A-Z][A-Z0-9]{1,9}-\d{1,7}$")
 
 
