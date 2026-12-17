@@ -172,6 +172,24 @@ The first run creates `api/.venv`, installs the Python packages, and builds the 
 
 **Frontend development:** `cd web && npm run dev` serves on :5173 and forwards `/api` and `/auth` to :8000.
 
+**Postgres and Redis locally (optional).** The pilot runs on SQLite with no extra services. To run as production
+does:
+
+```bash
+docker compose up -d
+```
+
+Then add to `.env` and restart:
+
+```
+DATABASE_URL=postgresql+psycopg://unitool:unitool@localhost:5432/unitool
+REDIS_URL=redis://localhost:6379/0
+```
+
+To bring the pilot's data across, stop Unitool and run
+`cd api && .venv/bin/python scripts/sqlite_to_postgres.py --sqlite ~/unitool-data/platform.db --postgres <DATABASE_URL>`.
+It copies every table into the empty Postgres database and checks the row counts.
+
 ## Data and storage
 
 | What | Where |
@@ -200,15 +218,24 @@ All settings come from `.env`; see `.env.example`.
 | `ADMIN_EMAILS` | Comma-separated admin emails | none |
 | `ALLOWED_DOMAIN` | Google Workspace domain allowed to sign in | `unicommerce.com` |
 | `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` | Google sign-in | empty |
-| `DEV_LOGIN` | Localhost-only test sign-in | `1` |
+| `ENV` | `local`, `test`, `staging` or `production`. Staging and production refuse to start with unsafe settings | `local` |
+| `DEV_LOGIN` | Test sign-in from this machine; only works when `ENV` is `local` or `test` | `1` |
 | `BASE_URL` | Public URL (https turns on secure cookies) | `http://localhost:8000` |
 | `PORT` | Server port | `8000` |
-| `DATA_DIR` | SQLite database, chat folders, shared code clones | `~/unitool-data` |
+| `DATA_DIR` | Chat folders, shared code clones, and the SQLite database when `DATABASE_URL` is empty | `~/unitool-data` |
+| `DATABASE_URL` | Postgres URL (`postgresql+psycopg://…`); empty means SQLite in `DATA_DIR` | empty |
+| `MIGRATE_ON_START` | Apply database migrations at start-up. Off in staging and production, where `alembic upgrade head` is a deploy step | on locally |
+| `REDIS_URL` | Redis for rate limits shared across servers; empty means in-process counters (one server only) | empty |
+| `SESSION_HOURS` | Sign-in sessions end this long after sign-in, however active the user is | `12` |
+| `LOG_LEVEL` / `LOG_FORMAT` | Log level, and `text` or `json` | `INFO` / `text` locally, `json` deployed |
 | `PLAYBOOKS_DIR` | Skill playbooks | `./playbooks` |
 | `TOOLS_DIR` | Tool manifests | `./tools` |
 | `JIRA_SITE` / `JIRA_CLOUD_ID` | Jira site and cloud id | Unicommerce |
 | `CLAUDE_BIN` / `MODEL` | Claude CLI path and default model | `claude` / `claude-opus-5-5` (tools override) |
-| `WORKERS` / `RUN_TIMEOUT_S` | Parallel runs and per-run timeout | `2` / `2400` |
+| `WORKERS` / `RUN_TIMEOUT_S` | Turns run in parallel inside the API process, and the per-turn timeout | `2` / `2400` |
+| `WORKERS_IN_API` | Run turns inside the API process. Off in staging and production, which run `platform_api.worker_main` | on locally |
+| `WORKER_SLOTS` | Turns run in parallel by each standalone worker process | `8` |
+| `RUN_ISOLATION` | `none`: runs use this machine's Claude login and config (pilot). `config`: each chat gets its own Claude config folder and only its tool's MCP servers; needs an org key or `CLAUDE_CODE_OAUTH_TOKEN`. Required outside local and test | `none` locally |
 | `PLATFORM_ANTHROPIC_API_KEY` | Org API key; empty means the logged-in Claude subscription | empty |
 | `CLAUDE_CODE_OAUTH_TOKEN` | Long-lived subscription token from `claude setup-token`, so runs don't fail when the `claude auth login` session expires (about monthly). Ignored when the org key is set | empty |
 
@@ -261,44 +288,86 @@ Refresh them from those sources when the skills change. In the database and API,
 
 ```
 unitool/
-├── api/                    FastAPI backend
+├── api/
 │   ├── platform_api/
-│   │   ├── main.py         routes: auth, chat, proposals, connections, admin, knowledge
-│   │   ├── runner.py       builds and runs the Claude command for a turn; platform contract
-│   │   ├── worker.py       background runs, events, usage per turn
-│   │   ├── guard.py        PreToolUse hook (Bash and MySQL rules)
-│   │   ├── knowledge.py    knowledge graph, save rules, search, export, seed import
-│   │   ├── proposals_mcp.py  MCP tools: propose_jira_comment, kb_search, kb_get, kb_propose
-│   │   ├── jira.py         post approved comments as the user; markdown to Jira wiki
-│   │   ├── tools.py        tool manifests: MCP servers + one or more skills
-│   │   ├── kapture.py      per-user Kapture login, verified through the Kapture MCP server
-│   │   ├── docsites.py     imports the Support Portal and API docs into the knowledge graph
-│   │   ├── auth.py rbac.py db.py config.py repos.py steps.py convert.py security.py
-│   └── tests/              pytest suite with a fake claude CLI
-├── web/                    React + Vite frontend
-├── tools/                  tool manifests (sonic.yaml, oncall.yaml): MCPs + skills
-├── playbooks/              bundled skills (one folder per skill)
-├── repos.yaml              shared code clones
-├── run-local.sh            start locally
+│   │   ├── main.py           assembles settings, logging, middleware and routers
+│   │   ├── routers/          HTTP endpoints, one module per area; no business rules
+│   │   ├── services/         business rules: chats and the run queue, drafts, connections, users,
+│   │   │                     reports, tool settings, sign-in. No HTTP; used by the API and workers
+│   │   ├── policy.py         every permission decision (deny by default)
+│   │   ├── deps.py schemas.py presenters.py   dependencies, request limits, response shapes
+│   │   ├── web_security.py   CSRF tokens, security headers, safe serving of AI-written files
+│   │   ├── ratelimit.py      per-user and per-address limits (Redis or in-process)
+│   │   ├── observability.py  request IDs, JSON logs, access log
+│   │   ├── worker.py         run workers: claim, heartbeat, reaper, run one turn
+│   │   ├── worker_main.py    standalone worker process
+│   │   ├── runner.py         builds and runs the Claude command for a turn; run isolation
+│   │   ├── guard.py          PreToolUse hook (Bash and MySQL rules)
+│   │   ├── knowledge.py      knowledge graph, save rules, search (SQLite FTS5 or Postgres), export
+│   │   ├── proposals_mcp.py  MCP tools for runs: propose_jira_comment, kb_search, kb_get, kb_propose
+│   │   ├── jira.py kapture.py docsites.py tools.py repos.py steps.py convert.py security.py db.py config.py
+│   ├── migrations/           Alembic migrations (the database schema's source of truth)
+│   ├── scripts/              sqlite_to_postgres.py
+│   ├── tests/                pytest suite with a fake claude CLI; runs on SQLite and Postgres
+│   ├── requirements*.in/.txt dependency inputs and hash-locked files
+│   └── pyproject.toml        ruff, mypy, pytest and coverage settings
+├── web/                      React + Vite frontend
+├── tools/                    tool manifests (MCPs + skills)
+├── playbooks/                bundled skills (one folder per skill)
+├── docs/                     design and spec (generated .docx and its source)
+├── docker-compose.yml        local Postgres and Redis
+├── .github/                  CI and Dependabot
+├── Makefile                  install, lint, typecheck, security, test, check, lock
+├── repos.yaml                shared code clones
+├── run-local.sh              start locally
 └── .env.example
 ```
 
-## Tests
+## Tests and checks
 
 ```bash
-cd api && .venv/bin/python -m pytest -q tests
+make check          # lint, type checks, security scans, dependency audits, tests with the coverage gate
+make test           # tests only
 ```
 
+The same suite runs against Postgres when `DATABASE_URL_FOR_TESTS` is set (start it with `docker compose up -d`):
+
+```bash
+cd api && DATABASE_URL_FOR_TESTS=postgresql+psycopg://unitool:unitool@localhost:5432/unitool_test .venv/bin/python -m pytest
+```
+
+CI (`.github/workflows/ci.yml`) runs on every pull request and on `main`: ruff, mypy, bandit, pip-audit, the tests on
+SQLite with an 80% coverage gate, migrations and tests on Postgres, the web type check, build and `npm audit`, and a
+gitleaks secret scan. Dependabot proposes dependency updates weekly.
+
+To change dependencies, edit `api/requirements.in` or `api/requirements-dev.in` and run `make lock`; the `.txt` files
+are hash-locked and installed with `--require-hashes`.
+
 The suite covers:
-- sign-in by domain, roles and access requests
-- full chat turns through a fake `claude`, including resume, drafts, approval and posting as the user, and the scoped-token fallback
-- usage and per-turn cost, the audit log, the event stream
-- every guard rule, markdown to Jira conversion
-- the knowledge base save rules, search, export and seed import
+- sign-in by domain, sessions that expire, CSRF tokens, security headers, rate limits, safe file serving
+- every admin route refusing non-admins and every API route requiring sign-in
+- full chat turns through a fake `claude`, including resume, drafts, approval and posting as the user
+- the database run queue: atomic claims, per-user limits, the reaper, one active turn per chat
+- run isolation, usage and per-turn cost, the audit log (append-only on Postgres), the event stream
+- every guard rule, markdown to Jira conversion, the knowledge base save rules, search, export and imports
+
+## Operations
+
+- **Logs:** one line per request with its request ID (also returned as `X-Request-ID`); unhandled errors are logged
+  once with the traceback and shown to the user only as that ID. JSON in staging and production.
+- **Health:** `GET /healthz` (process up) and `GET /readyz` (database and Redis reachable).
+- **Migrations:** `cd api && .venv/bin/alembic upgrade head`. New migration: change the models, then
+  `.venv/bin/alembic revision --autogenerate -m "…"` and review the file.
+- **Workers:** turns are rows in the `runs` table. Workers claim them atomically, send a heartbeat every 15 seconds,
+  and fail turns whose worker has been silent for 2 minutes. Scale by running more
+  `python -m platform_api.worker_main` processes; SIGTERM lets running turns finish first.
 
 ## Going to production
 
 The full plan for the company-wide launch (teams, team-owned tools, Claude access and spend caps, connector review, security, architecture, AWS infrastructure and delivery phases) is in [docs/unitool-design-spec.docx](docs/unitool-design-spec.docx). Its source is [docs/design/build-spec.js](docs/design/build-spec.js); edit that and run `npm install && npm run build` in `docs/design` to regenerate it. The items below are the pilot-era summary.
+
+Phase 0a of that plan (security fixes, layered API, Postgres and migrations, the database run queue and standalone
+workers, logging, CI) is done. Phase 0b (containers, AWS, secrets in KMS, a container per run) is next.
 
 - **Model:** set `PLATFORM_ANTHROPIC_API_KEY` (the org key). Runs stop using an individual's Claude subscription.
 - **Jira reads:** replace the owner's Atlassian connector with a read-only service account.
