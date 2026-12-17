@@ -1,0 +1,7 @@
+{
+  "name": "unitool-design-docs",
+  "private": true,
+  "description": "Builds docs/unitool-design-spec.docx from build-spec.js",
+  "scripts": { "build": "node build-spec.js" },
+  "dependencies": { "docx": "9.17.0" }
+}

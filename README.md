@@ -298,6 +298,8 @@ The suite covers:
 
 ## Going to production
 
+The full plan for the company-wide launch (teams, team-owned tools, Claude access and spend caps, connector review, security, architecture, AWS infrastructure and delivery phases) is in [docs/unitool-design-spec.docx](docs/unitool-design-spec.docx). Its source is [docs/design/build-spec.js](docs/design/build-spec.js); edit that and run `npm install && npm run build` in `docs/design` to regenerate it. The items below are the pilot-era summary.
+
 - **Model:** set `PLATFORM_ANTHROPIC_API_KEY` (the org key). Runs stop using an individual's Claude subscription.
 - **Jira reads:** replace the owner's Atlassian connector with a read-only service account.
 - **Hosting:** run on an EC2 instance in the company VPC, behind HTTPS and the VPN.
