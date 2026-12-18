@@ -2,7 +2,7 @@
 API := api
 VENV := $(API)/.venv/bin
 
-.PHONY: help install lint typecheck security test check web lock
+.PHONY: help install lint typecheck security test check web lock e2e
 
 help:
 	@grep -E '^[a-z-]+:.*?## ' $(MAKEFILE_LIST) | awk -F':.*?## ' '{printf "  %-10s %s\n", $$1, $$2}'
@@ -32,3 +32,6 @@ check: lint typecheck security test ## Everything CI runs
 lock: ## Re-lock Python dependencies after editing requirements*.in
 	cd $(API) && uv pip compile requirements.in --universal --python-version 3.10 --generate-hashes -o requirements.txt
 	cd $(API) && uv pip compile requirements-dev.in --universal --python-version 3.10 --generate-hashes -o requirements-dev.txt
+
+e2e: ## End-to-end browser tests on this Mac (Google Chrome, fake Claude, throwaway server on port 8020)
+	cd web && npx playwright test

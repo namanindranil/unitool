@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, Me } from "../api";
+import { api, day, Me } from "../api";
 
 type Shared = { id: string; name: string; detail: string; ok: boolean; usedBy: string[] };
 type RepoS = { name: string; url: string; branch: string; cloned: boolean; sha?: string; date?: string; usedBy: string[] };
@@ -34,18 +34,21 @@ export function Connections({ me, onChange }: { me: Me; onChange: () => Promise<
             <div className="grow min0">
               <div className="strong">Claude</div>
               <div className="muted small">{me.claude.connected
-                ? `Connected with the token ending ${me.claude.last4}. Used by tools that run on your own account.`
+                ? `Connected with the token ending ${me.claude.last4}. Used by tools that run on your own account. ${me.claude.expired ? "It expired" : "It expires"} on ${day(me.claude.expiresAt)}.`
                 : "Some tools run on your own Claude account rather than a shared key. Connect it to use them."}</div>
               {me.claude.error && <div className="note note-warning">{me.claude.error}. Connect again with a fresh token.</div>}
+              {!me.claude.error && (me.claude.expired || me.claude.expiresSoon) && (
+                <div className="note note-warning">{me.claude.expired ? "Your token has expired." : `Your token expires on ${day(me.claude.expiresAt)}.`} Run <code>claude setup-token</code> and connect again below.</div>
+              )}
             </div>
             {me.claude.connected ? (
               <>
-                <span className={"chip " + (me.claude.error ? "chip-gold" : "chip-success")}>{me.claude.error ? "Needs a new token" : "Connected"}</span>
+                <span className={"chip " + (me.claude.error || me.claude.expired ? "chip-gold" : "chip-success")}>{me.claude.error || me.claude.expired ? "Needs a new token" : "Connected"}</span>
                 <button className="btn btn-tertiary btn-sm" onClick={async () => { await api.del("/api/me/claude"); await onChange(); }}>Disconnect</button>
               </>
             ) : <span className="chip chip-grey">Not connected</span>}
           </div>
-          {(!me.claude.connected || me.claude.error) && (
+          {(!me.claude.connected || me.claude.error || me.claude.expired || me.claude.expiresSoon) && (
             <form className="conn-form" onSubmit={async (e) => {
               e.preventDefault(); setCBusy(true); setCError("");
               try { await api.put("/api/me/claude", { token: cToken }); setCToken(""); await onChange(); }

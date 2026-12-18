@@ -10,7 +10,13 @@ export type Budget = {
   userCap: number; userSpent: number; toolCap: number; toolSpent: number; left: number; warning: boolean;
   resetsAt: string | null; toolLeftOut: boolean;
 };
-export type ClaudeLogin = { connected: boolean; last4: string; connectedAt: string | null; error: string };
+export type ClaudeLogin = {
+  connected: boolean; last4: string; connectedAt: string | null; error: string; expiresAt: string | null;
+  expiresSoon: boolean; expired: boolean;
+};
+export function day(iso: string | null): string {
+  return iso ? new Date(iso).toLocaleDateString(undefined, { day: "numeric", month: "long", year: "numeric" }) : "";
+}
 export type Role = "member" | "team_admin" | "super_admin";
 export type TeamRef = { id: number; name: string; system: boolean };
 export type Me = {

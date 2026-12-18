@@ -123,3 +123,20 @@ Do not turn on `DEV_LOGIN`: settings refuse it outside local.
 3. Roll the API containers one at a time (the load balancer drains each), then the workers (SIGTERM lets running
    turns finish for `WORKER_GRACE_S`).
 4. Roll back by redeploying the previous image tags. Do not downgrade the database unless a release note says so.
+
+## 10. Unitool on the Mac is not answering
+
+**Notice:** http://localhost:8000 does not load.
+
+1. `scripts/service.sh status`. If it is not installed, install it: `scripts/service.sh install`.
+2. If it is running but not listening, read `scripts/service.sh logs` (the log is `~/Library/Logs/unitool/unitool.log`;
+   it rolls over at 50 MB on start). Common causes: `.env` missing a value, a migration that failed, the port taken
+   by a second copy (stop it: only the service should run).
+3. `scripts/service.sh restart`. launchd also restarts it within 10 seconds if it stops.
+
+## 11. Retention removed something it should not have
+
+Retention only removes chat text after `RETAIN_CHATS_DAYS` without activity, run logs after `RETAIN_RUN_LOGS_DAYS`
+and audit entries after `RETAIN_AUDIT_DAYS` (never under a year). Each run is in the audit log as `retention_run`
+with its counts. Restore from the backup taken before that run; to stop it, set `RETENTION_SCHEDULE=0` and restart.
+
