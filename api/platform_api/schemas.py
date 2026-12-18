@@ -102,7 +102,8 @@ class GrantIn(BaseModel):
 
 
 class ShareIn(BaseModel):
-    toUserId: int
+    toTeamId: int | None = None            # the team; its only admin receives it
+    toUserId: int | None = None            # or the chosen admin, when the team has several
 
 
 class ShareDecisionIn(BaseModel):
@@ -115,6 +116,63 @@ class ShareCapIn(BaseModel):
 
 class ChatModelIn(BaseModel):
     model: str = Field(max_length=60)
+
+
+class ConnectorRequestIn(BaseModel):
+    id: str = Field(max_length=40)
+    name: str = Field(default="", max_length=80)
+    purpose: str = Field(min_length=1, max_length=2000)
+    kind: str = Field(pattern="^(remote|npm|pypi)$")
+    url: str = Field(default="", max_length=500)
+    package: str = Field(default="", max_length=200)
+    version: str = Field(default="", max_length=60)
+    credentialKind: str = Field(default="none", pattern="^(none|header|env)$")
+    credentialName: str = Field(default="", max_length=80)
+
+
+class ConnectorApproveIn(BaseModel):
+    teamIds: list[int]
+    allowedTools: list[str]
+    note: str = Field(default="", max_length=500)
+
+
+class ConnectorRejectIn(BaseModel):
+    note: str = Field(default="", max_length=500)
+
+
+class SecretIn(BaseModel):
+    value: str | None = Field(default=None, max_length=4000)
+
+
+class NewToolIn(BaseModel):
+    id: str = Field(max_length=40)
+    name: str = Field(min_length=1, max_length=80)
+    mark: str = Field(default="", max_length=4)
+    description: str = Field(default="", max_length=500)
+    teamId: int | None = None              # super admins only; team admins create for their own team
+
+
+class DraftIn(BaseModel):
+    name: str | None = Field(default=None, max_length=80)
+    mark: str | None = Field(default=None, max_length=4)
+    description: str | None = Field(default=None, max_length=500)
+    starterPrompts: list[str] | None = None
+    knowledge: str | None = Field(default=None, max_length=12)
+    effort: str | None = Field(default=None, max_length=12)
+    recommendedModel: str | None = Field(default=None, max_length=60)
+    attachments: bool | None = None
+    atlassianRead: bool | None = None
+    proposals: list[str] | None = None
+    connectors: list[str] | None = None
+
+
+class FileIn(BaseModel):
+    path: str = Field(min_length=1, max_length=300)
+    content: str = Field(max_length=1_000_000)
+
+
+class PublishIn(BaseModel):
+    grantTeam: bool = False
 
 
 class ToolModelIn(BaseModel):

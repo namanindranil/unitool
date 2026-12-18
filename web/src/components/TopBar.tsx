@@ -13,6 +13,7 @@ const Icons = {
   graph: <svg {...ic}><circle cx="6" cy="6" r="2.5" /><circle cx="18" cy="7" r="2.5" /><circle cx="12" cy="18" r="2.5" /><path d="M8.3 7l7.2.2M7.2 8.2l3.7 7.6M16.9 9.3l-3.8 6.5" /></svg>,
   audit: <svg {...ic}><path d="M8 4h11v16H8zM5 7v13h11M11 9h5M11 13h5" /></svg>,
   team: <svg {...ic}><rect x="3" y="4" width="18" height="16" rx="2" /><circle cx="9" cy="11" r="2" /><circle cx="15" cy="11" r="2" /><path d="M6 17c.6-1.6 1.8-2.5 3-2.5s2.4.9 3 2.5M12 17c.6-1.6 1.8-2.5 3-2.5s2.4.9 3 2.5" /></svg>,
+  link: <svg {...ic}><path d="M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1" /></svg>,
   tools: <svg {...ic}><path d="M14.5 6.5a4 4 0 0 0-5.3 5.2L4 17l3 3 5.3-5.2a4 4 0 0 0 5.2-5.3l-2.4 2.4-2.6-.6-.6-2.6z" /></svg>,
 };
 
@@ -62,6 +63,7 @@ export function Rail({ me, path }: { me: Me; path: string }) {
     { to: "/admin/users", label: "Users and access", icon: Icons.users, active: path.startsWith("/admin/users") || path === "/admin" },
     { to: "/admin/teams", label: "Teams", icon: Icons.team, active: path.startsWith("/admin/teams") },
     { to: "/admin/tools", label: "Tools", icon: Icons.tools, active: path.startsWith("/admin/tools") },
+    { to: "/admin/connectors", label: "Connectors", icon: Icons.link, active: path.startsWith("/admin/connectors") },
     { to: "/admin/usage", label: "Usage and cost", icon: Icons.usage, active: path.startsWith("/admin/usage") },
     { to: "/admin/knowledge", label: "Knowledge", icon: Icons.graph, active: path.startsWith("/admin/knowledge") },
     { to: "/admin/audit", label: "Audit log", icon: Icons.audit, active: path.startsWith("/admin/audit") },
@@ -69,6 +71,7 @@ export function Rail({ me, path }: { me: Me; path: string }) {
     { to: "/admin/team", label: "My team", icon: Icons.team, active: path.startsWith("/admin/team") && !path.startsWith("/admin/team-usage") || path === "/admin" },
     { to: "/admin/team-usage", label: "Team usage", icon: Icons.usage, active: path.startsWith("/admin/team-usage") },
     { to: "/admin/tools", label: "Our tools", icon: Icons.tools, active: path.startsWith("/admin/tools") || path.startsWith("/admin/shares") },
+    { to: "/admin/connectors", label: "Connectors", icon: Icons.link, active: path.startsWith("/admin/connectors") },
   ] : [];
   const row = (i: typeof items[number]) => (
     <Link key={i.to} to={i.to} className={"ut-rail-item" + (i.active ? " active" : "")} aria-current={i.active ? "page" : undefined}>

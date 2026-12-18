@@ -20,7 +20,8 @@ router = APIRouter(prefix="/api", tags=["me"])
 @router.get("/me")
 def me(user: User = Depends(current_user), db: Session = Depends(get_db),
        all_tools: dict[str, Tool] = Depends(tools), s: Settings = Depends(settings)) -> dict:
-    out = {**user_out(user, list(all_tools), s.admin_emails), **connections.me_connections(db, user)}
+    usable = [i for i, t in all_tools.items() if t.kind == "tool"]      # the tool builder is reached from Tools
+    out = {**user_out(user, usable, s.admin_emails), **connections.me_connections(db, user)}
     if user.is_super_admin:
         from platform_api.break_glass import last_use
         out["breakGlassLastUse"] = last_use(db)          # shown as a banner to every super admin
@@ -37,7 +38,7 @@ def list_tools(user: User = Depends(current_user), db: Session = Depends(get_db)
     return [{**t.public(), "granted": t.id in mine, "requested": t.id in pending,
              "claudeBlocked": claude_access.missing_reason(db, t, user) if t.id in mine else None,
              "budget": money[t.id].out() if t.id in money else None}
-            for t in all_tools.values()]
+            for t in all_tools.values() if t.kind == "tool"]
 
 
 @router.post("/skills/{tool_id}/cap-requests")

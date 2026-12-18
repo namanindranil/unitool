@@ -12,6 +12,8 @@ is refused. Routers call `require(...)`; services may call `can(...)` for a yes/
 | move people in or out      | no       | own team <-> Unassigned | any     |
 | see usage (no chat text)   | no       | own team            | all         |
 | a tool's settings and key  | no       | tools their team owns | any       |
+| build tools, request connectors | no  | for their team      | yes         |
+| review connectors          | no       | no                  | yes         |
 | teams, roles, knowledge, audit | no   | no                  | yes         |
 """
 from __future__ import annotations
@@ -39,6 +41,8 @@ class Action(str, Enum):
     ADMIN_TEAMS = "admin.teams"               # create, rename, delete teams; set their tools
     ADMIN_TOOLS = "admin.tools"               # every tool's settings, imports and reviews
     TOOL_MANAGE = "tool.manage"               # one tool's settings, key, caps and grants (its owning team's admins)
+    TOOL_CREATE = "tool.create"               # start a new tool for one's team (team admins, super admins)
+    CONNECTOR_REQUEST = "connector.request"   # ask for a new connector (team admins, super admins)
     ADMIN_REPORTS = "admin.reports"           # every team's usage, and the audit log
     ADMIN_KNOWLEDGE = "admin.knowledge"
 
@@ -63,7 +67,7 @@ def can(user: User, action: Action, resource: object = None, *, tool_ids: Iterab
         return False
     if action in _SUPER_ONLY:
         return user.is_super_admin
-    if action is Action.ADMIN_AREA:
+    if action in (Action.ADMIN_AREA, Action.TOOL_CREATE, Action.CONNECTOR_REQUEST):
         return user.is_super_admin or user.is_team_admin
     if action in _TEAM_SCOPED:
         if not isinstance(resource, Team):
@@ -100,6 +104,6 @@ def require(user: User, action: Action, resource: object = None, *, tool_ids: It
         raise HTTPException(403, "Only this team's admins can do that")
     if action is Action.TOOL_MANAGE:
         raise HTTPException(403, "Only admins of the team that owns this tool can do that")
-    if action is Action.ADMIN_AREA:
+    if action in (Action.ADMIN_AREA, Action.TOOL_CREATE, Action.CONNECTOR_REQUEST):
         raise HTTPException(403, "Admins only")
     raise HTTPException(403, "Super admins only")

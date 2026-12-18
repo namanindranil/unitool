@@ -18,6 +18,7 @@ from fastapi import HTTPException
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
+from platform_api.config import Settings
 from platform_api.db import (
     SpendCap,
     Team,
@@ -44,10 +45,18 @@ def _person(u: User | None) -> dict[str, Any] | None:
 
 # ---------- settings ----------
 
-def managed_list(db: Session, user: User, tools: dict[str, Tool]) -> dict[str, Any]:
-    """The tools this person manages, with everything the settings page shows."""
-    mine = [t for t in tools.values() if can(user, Action.TOOL_MANAGE, t)]
-    return {"tools": [settings_out(db, t) for t in mine], "modelOptions": MODEL_OPTIONS}
+def managed_list(db: Session, s: Settings, user: User, tools: dict[str, Tool]) -> dict[str, Any]:
+    """The tools this person manages (published ones, and drafts never published), with what the page shows.
+    The tool builder itself is listed for super admins, so its key and caps can be set."""
+    from platform_api.services.tool_registry import draft_tool
+    mine = [t for t in tools.values() if can(user, Action.TOOL_MANAGE, t) and (t.kind == "tool" or user.is_super_admin)]
+    for row in db.scalars(select(ToolRow).where(ToolRow.status == "draft").order_by(ToolRow.name)):
+        if can(user, Action.TOOL_MANAGE, row):
+            d = draft_tool(db, s, row.id)
+            if d is not None:
+                mine.append(d)
+    return {"tools": [settings_out(db, t) for t in mine], "modelOptions": MODEL_OPTIONS,
+            "canCreate": can(user, Action.TOOL_CREATE)}
 
 
 def settings_out(db: Session, tool: Tool) -> dict[str, Any]:
@@ -64,7 +73,8 @@ def settings_out(db: Session, tool: Tool) -> dict[str, Any]:
                          .order_by(ToolSettingChange.id.desc()).limit(20)).all()
     members = [u for u in users.values() if u.team_id == tool.owner_team_id and not u.disabled]
     return {
-        **tool.public(), "ownerTeamId": tool.owner_team_id, "defaultModel": row.default_model,
+        **tool.public(), "ownerTeamId": tool.owner_team_id, "status": row.status,
+        "hasDraft": row.draft_version_id is not None, "defaultModel": row.default_model,
         "allowedModels": list(row.allowed_models or []), "perUserCap": row.per_user_monthly_cap,
         "toolCap": row.tool_monthly_cap, "key": claude_access.key_status(row),
         "toolSpent": round(spend.spent(db, tool.id), 2),
@@ -82,11 +92,32 @@ def settings_out(db: Session, tool: Tool) -> dict[str, Any]:
 
 
 def share_targets(db: Session, tool: Tool) -> list[dict[str, Any]]:
-    """Admins of other teams this tool can be shared with."""
-    rows = db.scalars(select(User).join(Team, Team.id == User.team_id).where(
-        User.role == "team_admin", User.disabled.is_(False), Team.system.is_(False),
-        User.team_id != tool.owner_team_id).order_by(Team.name, User.name)).all()
-    return [{**(_person(u) or {}), "team": {"id": u.team_id, "name": u.team.name if u.team else ""}} for u in rows]
+    """Every team, and whether it has this tool: owns it, has it, is waiting on a share, or does not have it.
+    A share still goes to one admin of the team: the team's admins are listed so one can be chosen."""
+    grants = {g.team_id: g for g in db.scalars(select(TeamTool).where(TeamTool.tool_id == tool.id))}
+    shares = {s.to_team_id: s for s in db.scalars(select(ToolShare).where(
+        ToolShare.tool_id == tool.id, ToolShare.status.in_(("pending", "accepted"))))}
+    people = db.scalars(select(UserSkill).where(UserSkill.skill_id == tool.id)).all()
+    users = {u.id: u for u in db.scalars(select(User).where(User.disabled.is_(False)))}
+    out = []
+    for team in db.scalars(select(Team).where(Team.system.is_(False)).order_by(Team.name)):
+        admins = sorted((u for u in users.values() if u.team_id == team.id and u.role == "team_admin"),
+                        key=lambda u: u.name.lower())
+        share = shares.get(team.id)
+        if team.id == tool.owner_team_id:
+            access = "owner"
+        elif share is not None:
+            access = "shared" if share.status == "accepted" else "pending"
+        elif team.id in grants:
+            access = "granted"
+        else:
+            access = "none"
+        some = sum(1 for g in people if g.user_id in users and users[g.user_id].team_id == team.id)
+        out.append({"id": team.id, "name": team.name, "access": access, "peopleWithAccess": some,
+                    "admins": [_person(u) for u in admins],
+                    "shareWith": _person(users.get(share.to_user_id)) if share is not None else None,
+                    "canShare": access == "none" and bool(admins)})
+    return out
 
 
 def update_settings(db: Session, actor: User, tool: Tool, changes: dict[str, Any]) -> dict[str, Any]:
@@ -197,7 +228,20 @@ def share_out(s: ToolShare, users: dict[int, User], teams: dict[int, Team], tool
             "teamCap": s.team_cap, "createdAt": iso(s.created_at), "decidedAt": iso(s.decided_at)}
 
 
-def share(db: Session, actor: User, tool: Tool, to_user_id: int) -> dict[str, Any]:
+def share(db: Session, actor: User, tool: Tool, to_user_id: int | None, to_team_id: int | None = None
+          ) -> dict[str, Any]:
+    """Share with a team, through one of its admins: the only one, or the one chosen when it has several."""
+    if to_user_id is None:
+        team = db.get(Team, to_team_id) if to_team_id else None
+        if team is None or team.system:
+            raise HTTPException(404, "No such team")
+        admins = db.scalars(select(User).where(User.team_id == team.id, User.role == "team_admin",
+                                               User.disabled.is_(False))).all()
+        if not admins:
+            raise HTTPException(400, f"{team.name} has no team admin to accept it. Ask a super admin to appoint one.")
+        if len(admins) > 1:
+            raise HTTPException(400, f"{team.name} has several admins: choose who receives it.")
+        to_user_id = admins[0].id
     to = db.get(User, to_user_id)
     if to is None or to.disabled:
         raise HTTPException(404, "No such person")

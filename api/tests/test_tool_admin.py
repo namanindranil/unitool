@@ -95,8 +95,18 @@ def test_sharing_goes_from_one_admin_to_another(client_for):
     _put_in(boss, rep, sales["id"])
     _put_in(boss, rep2, sales["id"])
     assert tech_lead.post("/api/tools/oncall/shares", json={"toUserId": _uid(rep)}).status_code == 400  # not an admin
+    # the dropdown lists teams and whether each has the tool; a team with several admins needs one chosen
+    targets = {x["name"]: x for x in tech_lead.get("/api/tools/oncall/share-targets").json()}
+    assert targets["Tech"]["access"] == "owner" and not targets["Tech"]["canShare"]
+    assert targets[f"Sales {tag}"]["access"] == "none" and targets[f"Sales {tag}"]["canShare"]
+    assert len(targets[f"Sales {tag}"]["admins"]) == 2
+    r = tech_lead.post("/api/tools/oncall/shares", json={"toTeamId": sales["id"]})
+    assert r.status_code == 400 and "several admins" in r.json()["detail"]
+    assert tech_lead.post("/api/tools/oncall/shares", json={}).status_code == 400
     share = tech_lead.post("/api/tools/oncall/shares", json={"toUserId": _uid(sales_lead)}).json()
     assert share["status"] == "pending" and share["team"]["name"] == f"Sales {tag}"
+    pending = {x["name"]: x for x in tech_lead.get("/api/tools/oncall/share-targets").json()}[f"Sales {tag}"]
+    assert pending["access"] == "pending" and pending["shareWith"]["id"] == _uid(sales_lead) and not pending["canShare"]
     assert tech_lead.post("/api/tools/oncall/shares", json={"toUserId": _uid(sales_lead2)}).status_code == 409
     # only the named admin sees and decides it; nothing can be granted before it is accepted
     assert [s["id"] for s in sales_lead2.get("/api/shares").json()] == []
@@ -130,3 +140,20 @@ def test_sharing_goes_from_one_admin_to_another(client_for):
     assert tech_lead.delete(f"/api/tools/oncall/shares/{share['id']}").json()["status"] == "revoked"
     assert not _granted(rep, "oncall") and not _granted(rep2, "oncall")
     assert sales_lead.put(f"/api/shares/{share['id']}/team", json={"on": True}).status_code == 409
+
+
+def test_sharing_with_a_team_that_has_one_admin_or_none(client_for):
+    boss = client_for("boss@unicommerce.com")
+    tag = uuid.uuid4().hex[:6]
+    tech_lead, solo = client_for(f"tl1-{tag}@unicommerce.com"), client_for(f"solo-{tag}@unicommerce.com")
+    _put_in(boss, tech_lead, _team(boss, "Tech")["id"], "team_admin")
+    one = boss.post("/api/admin/teams", json={"name": f"Finance {tag}"}).json()
+    empty = boss.post("/api/admin/teams", json={"name": f"Legal {tag}"}).json()
+    _put_in(boss, solo, one["id"], "team_admin")
+    targets = {x["name"]: x for x in tech_lead.get("/api/tools/oncall/share-targets").json()}
+    assert not targets[f"Legal {tag}"]["canShare"] and targets[f"Legal {tag}"]["admins"] == []
+    r = tech_lead.post("/api/tools/oncall/shares", json={"toTeamId": empty["id"]})
+    assert r.status_code == 400 and "no team admin" in r.json()["detail"]
+    share = tech_lead.post("/api/tools/oncall/shares", json={"toTeamId": one["id"]}).json()
+    assert share["to"]["id"] == _uid(solo) and share["team"]["name"] == f"Finance {tag}"
+    tech_lead.delete(f"/api/tools/oncall/shares/{share['id']}")

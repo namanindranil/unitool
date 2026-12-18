@@ -54,8 +54,8 @@ const body = [
   new Paragraph({ heading: HeadingLevel.TITLE, children: [run("Unitool")] }),
   new Paragraph({ children: [run("Platform design and specification for company-wide launch", { size: 28, color: "555555" })], spacing: { after: 240 } }),
   ...table(["Field", "Value"], [
-    ["Document", "Unitool design and spec, version 1.4"],
-    ["Status", "Draft for review. Phases 0a, 0b (application side), 1 and 2 implemented (section 14)"],
+    ["Document", "Unitool design and spec, version 1.5"],
+    ["Status", "Draft for review. Phases 0a, 0b (application side), 1, 2 and 3 implemented (section 14)"],
     ["Owner", "Naman Indranil (Product, Uniware WMS)"],
     ["Reviewers", "Tech lead, DevOps, Information Security"],
     ["Last updated", "17 December 2026"],
@@ -512,6 +512,28 @@ const body = [
   B("**Personal tokens are checked for shape only,** not with a call to Anthropic; a token Claude rejects is flagged on the person's Connections page at their next run. The reminder a month before a token's one-year expiry is not built yet."),
   B("**Connect Claude shows for everyone** on Connections, not only people with a user-login tool; the chat shows the prompt only where it is needed."),
   B("**Costs come from Claude Code's report** at list prices. For user-login tools this is a measure of plan use, not money billed."),
+
+  H2("Phase 3: builder and connectors"),
+  ...table(["Item", "What was built"], [
+    ["Drafts", "Team admins and super admins start a tool for their team; it is a draft nobody can use. Editing a published tool starts a draft copied from its current version. Files are .md or .txt only, size-limited, with plain relative paths; every folder with a SKILL.md is a skill. Settings: name, description, starter prompts, connectors approved for the team, knowledge access (none, read, read and save), effort, Jira reads, Jira comment drafts, attachments"],
+    ["Tool builder", "A platform tool owned by Tech on its own key, with its instructions shipped in Unitool (a release that changes them publishes a new version). It reads and edits one draft through four tools that act as the person chatting, with the editor's checks, and stop working if that person loses the right to manage the tool. It cannot publish"],
+    ["Test chats", "Private chats on the latest saved draft; only the person who starts them sees them; they count against the tool's caps. When the draft is published or discarded, the chat says so instead of running the live version"],
+    ["Publish and roll back", "Publishing checks the draft (instructions written, caps, a key or per-person Claude access, approved connectors, a super admin for knowledge writes), freezes it with the exact connector tools allowed at that moment, makes it live and can grant it to the team. Any earlier version can be made live again; both are audited and in the tool's history"],
+    ["Connector requests", "Remote https:// MCP servers (no IP addresses, local names or credentials in the URL) and npm or PyPI packages at exact versions, with the registry's hash recorded. Shared credential: none, one HTTP header or one environment variable, stored encrypted by a super admin"],
+    ["Inspection and review", "A super admin inspects a request: Unitool connects to the server, or starts the package in a locked-down container (read-only, no capabilities, memory, CPU and process limits, non-root), and lists its tools. Read-only tools start ticked; everything else stays off until ticked. Approve per team, reject, or retire"],
+    ["Runs", "Runs receive approved remote and package connectors with their credential, and drop retired connectors and unticked tools from the next message, even in versions published earlier. A Jira comment is drafted only for tools allowed to draft them, whatever the model calls"],
+    ["Pages", "Tools (New tool, Edit and versions), the builder page (builder chat beside the editor, test and publish, versions), Connectors (request; inspect and review for super admins), and test and builder chats in the chat page"],
+  ], [2600, W - 2600]),
+  H2("Decisions made during phase 3"),
+  B("**Drafting:** an AI builder chat, plus an editor and uploads of .md and .txt skill files."),
+  B("**The builder runs on a platform key** owned by Tech, so admins of teams without Claude seats can build tools."),
+  B("**Connector kinds now:** remote HTTPS servers and pinned npm and PyPI packages. Internal servers built from Unicommerce repositories (mysql-agent and others) wait for a build pipeline."),
+  B("**Connector credentials:** none or one shared credential. Per-person credentials stay limited to Jira and Kapture."),
+  H2("Differences from section 4 and still open"),
+  B("**Package pins cover the package itself.** The registry hash of the exact version is recorded at request time; the package's own dependencies are resolved by npm or uv when it starts. Isolation and review limit the risk; a lockfile per connector would close it."),
+  B("**Package connectors cannot run inside a turn's container yet:** the run image has no npx or uvx, so tools using them run with config isolation. Remote connectors can."),
+  B("**The tool builder needs its key set** on the Tools page before anyone can use it."),
+  B("**Code repositories are not chosen in the builder.** Tools that need a repository are still added from the repository by engineering."),
 ];
 
 const doc = new Document({

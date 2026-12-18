@@ -21,7 +21,7 @@ def test_teams_and_tool_visibility(client_for):
     admin = client_for("boss@unicommerce.com", "Boss")
     me = admin.get("/api/me").json()
     assert me["isAdmin"] and me["role"] == "super_admin" and me["locked"]
-    assert set(me["skills"]) == {"sonic", "oncall", "qna"}
+    assert set(me["skills"]) >= {"sonic", "oncall", "qna"} and "builder" not in me["skills"]   # super admin: all
 
     member = client_for("ritika@unicommerce.com", "Ritika")
     mine = member.get("/api/me").json()

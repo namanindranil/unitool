@@ -34,9 +34,10 @@ export type Proposal = {
 export type MessageT = { id: number; role: "user" | "assistant"; content: string; runId: string | null; at: string };
 export type Conversation = {
   id: string; skillId: string; title: string; busy: boolean; lastEventId: number; model: string;
+  mode: "chat" | "test" | "build"; targetToolId: string | null;
   messages: MessageT[]; runs: RunT[]; proposals: Proposal[];
 };
-export type ConversationSummary = { id: string; skillId: string; title: string; updatedAt: string };
+export type ConversationSummary = { id: string; skillId: string; title: string; updatedAt: string; mode: "chat" | "test" | "build" };
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) { super(message); }

@@ -96,11 +96,16 @@ Do not turn on `DEV_LOGIN`: settings refuse it outside local.
 
 **Notice:** one tool's turns fail or return wrong data; the step list in the chat shows the connector failing.
 
-1. Check the connector's own service (Unitrail, Kapture, Jira) is up.
-2. If a new connector version is at fault, roll back `docker/node-tools/package.json` to the previous version,
-   rebuild the images and redeploy.
-3. To stop a connector at once, remove it from the tool's manifest (`tools/<id>.yaml`) and redeploy; the tool keeps
-   working without it.
+1. Check the connector's own service (Unitrail, Kapture, Jira, or the vendor of a remote connector) is up.
+2. To stop a connector at once, a super admin retires it on Admin → Connectors. Every tool stops using it from the
+   next message, with no deploy; tools keep working without it.
+3. To stop one of its tools only, untick that tool in the connector's review and save. Runs leave it out from the
+   next message, even in tool versions published while it was allowed.
+4. If a requested connector's new version is at fault, its owners request the previous version again under a new
+   id; tool admins switch to it in their draft and publish. If a platform connector (Kapture, Unitrail) is at fault,
+   roll back `docker/node-tools/package.json`, rebuild the images and redeploy.
+5. If a tool version is at fault rather than a connector, its admins make the previous version live again from the
+   tool's Versions list.
 
 ## 8. The launcher is down
 

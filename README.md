@@ -30,8 +30,10 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 - [Knowledge base](#knowledge-base)
 - [Quick start (local pilot)](#quick-start-local-pilot)
 - [Configuration](#configuration)
-- [Adding or changing a tool](#adding-or-changing-a-tool)
+- [Adding a tool from the repository](#adding-a-tool-from-the-repository)
 - [Project layout](#project-layout)
+- [Building a tool](#building-a-tool)
+- [Connectors](#connectors)
 - [Teams and roles](#teams-and-roles)
 - [Claude access, caps and sharing](#claude-access-caps-and-sharing)
 - [Tests](#tests)
@@ -239,12 +241,59 @@ All settings come from `.env`; see `.env.example`.
 | `WORKER_SLOTS` | Turns run in parallel by each standalone worker process | `8` |
 | `RUN_ISOLATION` | `none`: runs use this machine's Claude config folder and MCP servers (local). `config`: each chat gets its own Claude config folder and only its tool's MCP servers. `container`: a locked-down container per turn. Required to be `config` or `container` outside local and test | `none` locally |
 | `RUN_BUDGET_MAX_USD` | The most one run may spend; also limited by what is left under the month's caps | `3` |
+| `INSPECT_NODE_IMAGE` / `INSPECT_UV_IMAGE` | Images used to start npm and PyPI connectors in a locked-down container when a super admin inspects them. Pin them by digest in production | `node:22.24.0-bookworm-slim` / `ghcr.io/astral-sh/uv:python3.12-bookworm-slim` |
 
 Shared code clones are listed in `repos.yaml` (URL, branch, path, refresh interval).
 
-## Adding or changing a tool
+## Building a tool
 
-A tool is one or more skills plus the connections they need.
+Team admins (and super admins) build tools in the app, under **Admin → Tools → New tool**:
+
+1. **Draft.** Chat with the **tool builder**, upload `.md` or `.txt` skill files, or write them in the editor. Each
+   folder with a `SKILL.md` is one skill. The builder runs on its own key (set it on the Tools page; it is owned
+   by Tech) and edits only the draft, through the same checks as the editor. It never publishes.
+2. **Configure.** Pick connectors approved for the team, knowledge-base access, effort and starter prompts. Set the
+   model, Claude access and caps on the Tools page.
+3. **Test.** Start a private test chat on the draft. Only you see it; it counts against the tool's caps.
+4. **Publish.** The draft is checked (instructions written, caps set, a key or per-person Claude access, connectors
+   approved, and a super admin to publish anything that saves to the knowledge base), frozen as the next version
+   and made live, optionally for the whole team.
+5. **Roll back.** Any earlier version can be made live again from the tool's Versions list.
+
+**Tools built in the app live in the database, not in git.** To keep a reviewed copy in the repository, export the
+live versions and commit them like any other change:
+
+```bash
+cd api && .venv/bin/python -m platform_api.services.tool_import export --all
+```
+
+It writes `tools/<id>.yaml` and `playbooks/<id>/` only where they differ from the live version, and keeps a
+hand-written manifest (and its comments) when it already says the same thing. It never deletes: files the live
+version doesn't have are listed, and removed only with `--prune`. Settings managed in the app (owner, who may use the
+tool, shares, Claude access and key, caps, allowed models) are not exported. Exporting and then publishing gives
+back the same version.
+
+## Connectors
+
+- **Requests:** team admins request a connector on **Admin → Connectors**: an `https://` MCP server run by a known
+  vendor or by Unicommerce, or an npm or PyPI package at an exact version. Unitool records the registry's hash for
+  packages. Uploaded programs, zip files, scripts and version ranges are refused.
+- **Review:** a super admin inspects it. Unitool connects to the server, or starts the package in a locked-down
+  container, and lists the tools it exposes. The reviewer approves it for chosen teams and ticks the tools allowed:
+  tools the server marks read-only start ticked, everything else stays off until ticked one by one. Or they reject
+  it.
+- **Credentials:** none, or one shared credential (an HTTP header or an environment variable) that the super admin
+  stores during review. It is encrypted and reaches only runs that use the connector.
+- **Versions:** an approved connector is never edited; a new version is a new request with a new id. A published
+  tool version keeps the exact connector tools it was published with, and runs still drop any tool a reviewer has
+  since unticked and any connector since retired.
+- **Where they run:** remote connectors can run inside a turn's container; package connectors run with config
+  isolation until the run image carries `npx` and `uvx`.
+
+## Adding a tool from the repository
+
+Tools can also be kept in this repository, as the launch tools are. A tool is one or more skills plus the
+connections they need.
 
 1. Put each skill under `playbooks/<skill>/`, as a folder with a `SKILL.md`.
 2. Add `tools/<id>.yaml`:

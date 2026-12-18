@@ -74,5 +74,39 @@ def kb_propose(note_type: str, note_title: str, fact: str = "", source: str = ""
                                               "tenant": tenant, "server": server})
 
 
+# ---------- the tool builder's draft tools (allowed only in builder chats) ----------
+
+@mcp.tool()
+def draft_get() -> str:
+    """Read the draft being built: its settings, files, the connectors approved for the team, and what still stops
+    it from being published. Call this first in every turn."""
+    return _internal("/internal/builder/get", {})
+
+
+@mcp.tool()
+def draft_write_file(path: str, content: str) -> str:
+    """Create or replace one .md or .txt file in the draft, for example '<tool-id>/SKILL.md'. Every folder with a
+    SKILL.md is one skill. Pass the whole file."""
+    return _internal("/internal/builder/write", {"path": path, "content": content})
+
+
+@mcp.tool()
+def draft_delete_file(path: str) -> str:
+    """Delete one file from the draft."""
+    return _internal("/internal/builder/delete", {"path": path})
+
+
+@mcp.tool()
+def draft_update(description: str | None = None, starter_prompts: list[str] | None = None,
+                 connectors: list[str] | None = None, knowledge: str | None = None, effort: str | None = None,
+                 name: str | None = None) -> str:
+    """Change the draft's settings. Only pass what changes. connectors: ids approved for the team (from draft_get).
+    knowledge: none, read or readwrite. effort: low, medium or high."""
+    changes = {k: v for k, v in {"description": description, "starterPrompts": starter_prompts,
+                                 "connectors": connectors, "knowledge": knowledge, "effort": effort,
+                                 "name": name}.items() if v is not None}
+    return _internal("/internal/builder/update", changes)
+
+
 if __name__ == "__main__":
     mcp.run()

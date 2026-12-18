@@ -68,6 +68,8 @@ class Tool:
     tool_cap: float = 40.0
     version_id: int | None = None
     version: int = 0
+    kind: str = "tool"              # tool | builder
+    draft: bool = False             # built from an unpublished version (test chats)
 
     # older names, used by the runner and the knowledge seed import
     @property
@@ -100,7 +102,7 @@ class Tool:
                 "recommendedModel": self.recommended_model, "everyone": self.everyone,
                 "ownerTeam": self.owner_team, "claudeMode": self.claude_mode,
                 "models": [self.model, *[m for m in self.allowed_models if m != self.model]],
-                "version": self.version}
+                "version": self.version, "kind": self.kind}
 
 
 def _skills_from(m: dict, s: Settings) -> tuple[tuple[SkillRef, ...], Path]:

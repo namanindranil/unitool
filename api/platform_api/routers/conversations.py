@@ -41,10 +41,27 @@ def set_model(cid: str, body: ChatModelIn, user: User = Depends(current_user), d
     return convs.set_model(db, all_tools, user, cid, body.model)
 
 
+@router.post("/tests")
+def create_test_chat(body: NewConversation, user: User = Depends(current_user), db: Session = Depends(get_db),
+                     queue=Depends(run_queue), s: Settings = Depends(settings)) -> dict:
+    """A private test chat on the draft of tool skillId."""
+    conv, run = convs.create_test(db, queue, s, user, body.skillId, body.text)
+    return {"id": conv.id, "runId": run.id}
+
+
+@router.post("/builds")
+def create_build_chat(body: NewConversation, user: User = Depends(current_user), db: Session = Depends(get_db),
+                      queue=Depends(run_queue), all_tools: dict[str, Tool] = Depends(tools)) -> dict:
+    """A chat with the tool builder about the draft of tool skillId."""
+    conv, run = convs.create_build(db, queue, all_tools, user, body.skillId, body.text)
+    return {"id": conv.id, "runId": run.id}
+
+
 @router.post("/{cid}/messages")
 def send_message(cid: str, body: NewMessage, user: User = Depends(current_user), db: Session = Depends(get_db),
-                 queue=Depends(run_queue), all_tools: dict[str, Tool] = Depends(tools)) -> dict:
-    run = convs.send(db, queue, all_tools, user, cid, body.text)
+                 queue=Depends(run_queue), all_tools: dict[str, Tool] = Depends(tools),
+                 s: Settings = Depends(settings)) -> dict:
+    run = convs.send(db, queue, all_tools, user, cid, body.text, s)
     return {"id": cid, "runId": run.id}
 
 
