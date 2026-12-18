@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import threading
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
@@ -10,6 +11,7 @@ from fastapi.responses import JSONResponse
 from starlette.middleware.sessions import SessionMiddleware
 
 from platform_api import knowledge as kb
+from platform_api import retention
 from platform_api.config import get_settings
 from platform_api.db import SessionLocal, init_db
 from platform_api.metrics import MetricsMiddleware
@@ -69,8 +71,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         pool = WorkerPool(S, app.state.registry, app.state.repos, app.state.vault, slots=S.workers,
                           wake=app.state.queue.wake)
         pool.start()
+    stop_jobs = threading.Event()
+    if S.retention_schedule:
+        retention.start_daily(S, SessionLocal, stop_jobs)
     log.info("Unitool started", extra={"env": S.env, "tools": tool_count, "workers_in_api": bool(pool)})
     yield
+    stop_jobs.set()
     if pool is not None:
         pool.stop(grace_s=10)
 

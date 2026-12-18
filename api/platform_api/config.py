@@ -39,6 +39,10 @@ class Settings:
     model: str
     run_timeout_s: int
     run_budget_max_usd: float           # the most one run may spend (also limited by what is left under the caps)
+    retain_chats_days: int              # chats untouched this long lose their text (0: keep forever)
+    retain_run_logs_days: int           # raw run logs (0: keep forever)
+    retain_audit_days: int              # audit entries; never less than a year (0: keep forever)
+    retention_schedule: bool            # run retention once a day from the API process
     workers: int
     python: str
     tools_dir: Path
@@ -98,6 +102,8 @@ class Settings:
             problems.append("SESSION_HOURS must be between 1 and 24")
         if not 1 <= self.worker_slots <= 64:
             problems.append("WORKER_SLOTS must be between 1 and 64")
+        if min(self.retain_chats_days, self.retain_run_logs_days, self.retain_audit_days) < 0:
+            problems.append("RETAIN_*_DAYS must be 0 (keep forever) or a number of days")
         if self.run_isolation not in ("none", "config", "container"):
             problems.append("RUN_ISOLATION must be none, config or container")
         if self.connectors_source not in ("host", "builtin"):
@@ -167,6 +173,10 @@ def get_settings() -> Settings:
         model=os.environ.get("MODEL", "claude-opus-5-5"),
         run_timeout_s=int(os.environ.get("RUN_TIMEOUT_S", "2400")),
         run_budget_max_usd=float(os.environ.get("RUN_BUDGET_MAX_USD", "3")),
+        retain_chats_days=int(os.environ.get("RETAIN_CHATS_DAYS", "180")),
+        retain_run_logs_days=int(os.environ.get("RETAIN_RUN_LOGS_DAYS", "30")),
+        retain_audit_days=int(os.environ.get("RETAIN_AUDIT_DAYS", "730")),
+        retention_schedule=os.environ.get("RETENTION_SCHEDULE", "1") == "1",
         workers=int(os.environ.get("WORKERS", "2")),
         python=os.environ.get("PLATFORM_PYTHON", sys.executable),
         tools_dir=Path(os.environ.get("TOOLS_DIR", os.environ.get("SKILLS_MANIFEST_DIR", str(ROOT / "tools")))),

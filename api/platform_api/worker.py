@@ -182,14 +182,14 @@ class RunExecutor:
                     error = claude_access.note_auth_failure(db, tool, user, error)
                 raise RunError(error)
             db.add(Message(conversation_id=conv.id, role="assistant", content=res.final_text, run_id=run.id))
-            audit(db, "run_finished", user_id=user.id, skill_id=tool.id, target=conv.title, outcome="done",
+            audit(db, "run_finished", user_id=user.id, skill_id=tool.id, target=conv.id, outcome="done",
                   run=run.id, cost_usd=run.cost_usd, duration_ms=run.duration_ms)
             self._finish(db, run, "done", "", conv)
         except Exception as exc:  # noqa: BLE001 - every failure is recorded on the run and shown to the user
             log.error("run %s failed: %s", run.id, exc, exc_info=True)
             if isinstance(exc, SQLAlchemyError):
                 db.rollback()       # a database error poisons the session; usage set so far is lost with it
-            audit(db, "run_finished", user_id=user.id, skill_id=tool.id, target=conv.title, outcome="failed",
+            audit(db, "run_finished", user_id=user.id, skill_id=tool.id, target=conv.id, outcome="failed",
                   run=run.id, error=str(exc)[:300])
             db.add(RunEvent(run_id=run.id, conversation_id=conv.id, kind="error", payload={"text": str(exc)[:500]}))
             self._finish(db, run, "failed", str(exc)[:1000], conv)

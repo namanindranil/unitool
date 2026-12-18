@@ -97,3 +97,30 @@ def test_a_rejected_login_is_reported_and_recorded(client_for, monkeypatch):
 
 def test_test_token_constant_is_a_login_token():
     assert TEST_USER_TOKEN.startswith("sk-ant-oat")
+
+
+def test_tokens_expire_a_year_after_connecting(client_for):
+    from datetime import timedelta
+
+    from platform_api.db import ClaudeLogin, SessionLocal, now
+    boss = client_for("boss@unicommerce.com")
+    c = client_for(f"exp-{uuid.uuid4().hex[:6]}@unicommerce.com")
+    _into_tech(boss, c)
+    me = c.get("/api/me").json()["claude"]
+    assert me["expiresAt"] and not me["expiresSoon"] and not me["expired"]
+    uid = _uid(c)
+
+    def age(days):
+        with SessionLocal() as db:
+            db.get(ClaudeLogin, uid).connected_at = now() - timedelta(days=days)
+            db.commit()
+    age(350)
+    me = c.get("/api/me").json()["claude"]
+    assert me["expiresSoon"] and not me["expired"]                     # a month's warning
+    assert next(t for t in c.get("/api/skills").json() if t["id"] == "oncall")["claudeBlocked"] is None
+    age(366)
+    me = c.get("/api/me").json()["claude"]
+    assert me["expired"] and not me["expiresSoon"]
+    r = c.post("/api/conversations", json={"skillId": "oncall", "text": "hi"})
+    assert r.status_code == 409 and "expired" in r.json()["detail"]
+    assert c.put("/api/me/claude", json={"token": "sk-ant-oat01-" + "n" * 40}).json()["expired"] is False

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { api, ago, Budget, Conversation, ConversationSummary, duration, Me, modelLabel, money, Proposal, RunEventT, RunT, Skill } from "../api";
+import { api, ago, Budget, day, Conversation, ConversationSummary, duration, Me, modelLabel, money, Proposal, RunEventT, RunT, Skill } from "../api";
 import { Alert, Check, Chevron, Download, External, FileText, Lock, Pencil, Plus, Send, Shield, Spinner, Trash } from "../components/Icons";
 import { Link, navigate } from "../router";
 
@@ -227,6 +227,12 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
             </div>
           )}
           {skill && !blocked && outOfBudget && skill.budget && <AskForMore skill={skill} budget={skill.budget} onDone={reloadSkills} />}
+          {skill && !blocked && skill.claudeMode === "user_login" && me.claude.expiresSoon && (
+            <div className="note note-warning composer-error" role="status">
+              <span>Your Claude token expires on {day(me.claude.expiresAt)}.</span>
+              <Link to="/connections" className="btn btn-secondary btn-sm">Connect a new one</Link>
+            </div>
+          )}
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label htmlFor="composer" className="sr-only">Message</label>
             <textarea id="composer" rows={2} value={text} disabled={!skill || !!blocked}

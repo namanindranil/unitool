@@ -298,6 +298,7 @@ class Conversation(Base):
     archived: Mapped[bool] = mapped_column(Boolean, default=False)
     model: Mapped[str] = mapped_column(String(60), default="")       # empty: the tool's default model
     mode: Mapped[str] = mapped_column(String(8), default="chat")      # chat | test (a draft) | build (the builder)
+    purged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)   # text removed
     target_tool_id: Mapped[str | None] = mapped_column(String(40), nullable=True)   # the draft tested or built
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
@@ -374,6 +375,14 @@ class Proposal(Base):
     result: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
     decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class Job(Base):
+    """When a scheduled job last ran, so only one process runs it however many are up."""
+    __tablename__ = "jobs"
+    name: Mapped[str] = mapped_column(String(40), primary_key=True)
+    last_run_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_result: Mapped[dict] = mapped_column(JSON, default=dict)
 
 
 class Audit(Base):

@@ -13,3 +13,7 @@ coverage.xml
 .mypy_cache/
 .ruff_cache/
 .pytest_cache/
+
+# End-to-end test output
+web/test-results/
+web/playwright-report/

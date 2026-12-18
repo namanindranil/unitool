@@ -54,7 +54,7 @@ def start_turn(db: Session, queue: RunQueue, user: User, conv: Conversation, tex
     db.add(Message(conversation_id=conv.id, role="user", content=text, run_id=run.id))
     db.add(RunEvent(run_id=run.id, conversation_id=conv.id, kind="status", payload={"status": "queued"}))
     conv.updated_at = now()
-    audit(db, "run_started", user_id=user.id, skill_id=conv.skill_id, target=conv.title, outcome="queued", run=run.id)
+    audit(db, "run_started", user_id=user.id, skill_id=conv.skill_id, target=conv.id, outcome="queued", run=run.id)
     db.commit()
     if not queue.submit(run.id, conv.id):
         raise HTTPException(409, BUSY)

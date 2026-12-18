@@ -54,8 +54,8 @@ const body = [
   new Paragraph({ heading: HeadingLevel.TITLE, children: [run("Unitool")] }),
   new Paragraph({ children: [run("Platform design and specification for company-wide launch", { size: 28, color: "555555" })], spacing: { after: 240 } }),
   ...table(["Field", "Value"], [
-    ["Document", "Unitool design and spec, version 1.5"],
-    ["Status", "Draft for review. Phases 0a, 0b (application side), 1, 2 and 3 implemented (section 14)"],
+    ["Document", "Unitool design and spec, version 1.6"],
+    ["Status", "Draft for review. Phases 0a, 0b (application side), 1, 2, 3 and 4 implemented (section 14)"],
     ["Owner", "Naman Indranil (Product, Uniware WMS)"],
     ["Reviewers", "Tech lead, DevOps, Information Security"],
     ["Last updated", "17 December 2026"],
@@ -420,6 +420,7 @@ const body = [
     ["1. Teams and admins", "Teams, roles, migration, team admin pages, super admin pages, break-glass", "Role matrix enforced and tested on every route", "3 days"],
     ["2. Tools and spend", "Tools in the database, versions, grants, sharing, Claude access modes, Connect Claude, tool settings, caps and run budgets", "Existing tools run from the database with caps enforced", "4 to 5 days"],
     ["3. Builder and connectors", "Builder chat and upload, test runs, publish and rollback, connector requests and review", "A non-tech team publishes a tool without engineering help", "5 days"],
+    ["4. Launch readiness", "Retention, Claude token expiry reminders, a background service on the pilot Mac, end-to-end browser tests", "Unitool keeps running unattended, removes old data on its own, and the main flows are tested in a browser", "2 days"],
   ], [1900, 3938, 2400, 1400]),
   P("Total: about 4 to 5 weeks of focused work. Phase 0a starts immediately on the local Mac; 0b needs the AWS account and network access listed in section 13."),
 
@@ -534,6 +535,25 @@ const body = [
   B("**Package connectors cannot run inside a turn's container yet:** the run image has no npx or uvx, so tools using them run with config isolation. Remote connectors can."),
   B("**The tool builder needs its key set** on the Tools page before anyone can use it."),
   B("**Code repositories are not chosen in the builder.** Tools that need a repository are still added from the repository by engineering."),
+  B("**Tools built in the app live in the database.** An export command writes their live versions to tools/ and playbooks/ for review and commit; it is run by hand."),
+
+  H2("Phase 4: launch readiness"),
+  ...table(["Item", "What was built"], [
+    ["Retention", "Once a day (one process claims each day's run): chats untouched for 180 days lose their text (messages, steps, Jira drafts, files, Claude's transcript, run errors) while their usage and cost stay; raw run logs go after 30 days; audit entries after two years. Chats with a reply in progress are skipped. Each run is audited with its counts; a dry run shows what would go. All periods are settings; 0 keeps forever"],
+    ["Audit stays append-only", "On Postgres the trigger still refuses every change, except deletes of entries older than a year inside a transaction that opts in for retention. Audit entries now name a chat by its id, never its title, so the audit log holds no chat text"],
+    ["Claude token expiry", "A personal token is treated as valid for a year from when it was connected. People see the date, a reminder in Connections and in the chat a month before, and an expired token is refused before a run with what to do"],
+    ["Background service", "scripts/service.sh installs a launchd agent for the signed-in user: starts at login, restarts within 10 seconds if it stops, logs to ~/Library/Logs/unitool (rolled at 50 MB), refuses to install while another copy holds the port"],
+    ["End-to-end tests", "Playwright drives the installed Chrome against a throwaway server (temporary data and home folder, fake Claude, test keys): a chat with Info Lookup, Connect Claude, building, testing and publishing a tool, and the connector request checks. Run with make e2e on the Mac"],
+  ], [2600, W - 2600]),
+  H2("Decisions made during phase 4"),
+  B("**Retention defaults now:** 180 days for chat text, 30 days for run logs, two years for audit. Information Security can change them."),
+  B("**Personal tokens are checked for shape only** at connect time; rejections surface at the first run, as before."),
+  B("**The pilot runs as a macOS background service;** the desktop app's preview attaches to it instead of starting a copy."),
+  B("**End-to-end tests run locally,** not in CI."),
+  H2("Still open"),
+  B("**Retention periods need Information Security's sign-off** before launch beyond the pilot."),
+  B("**Token expiry is counted from the day the token was connected,** not when it was created; a token made long before connecting expires earlier, and the first failed run then asks for a new one."),
+  B("**A pilot Mac is not a server.** Sleep, updates and a single disk are risks until the AWS deployment (phase 0b) is in place."),
 ];
 
 const doc = new Document({
