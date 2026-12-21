@@ -11,6 +11,7 @@ Keys and tokens are stored sealed by the vault; only the last four characters ar
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import httpx
@@ -28,6 +29,8 @@ ANTHROPIC_API = "https://api.anthropic.com"
 ORG_KEY_PREFIX = "sk-ant-api"
 USER_TOKEN_PREFIX = "sk-ant-oat"     # noqa: S105 - a prefix to check, not a secret
 MODES = ("org_key", "user_login")
+TOKEN_DAYS = 365            # `claude setup-token` tokens last a year; counted from when they were connected here
+REMIND_DAYS = 30            # start reminding this long before
 AUTH_FAILURE_HINTS = ("invalid api key", "authentication_error", "invalid bearer token", "oauth token",
                       "401", "please run /login", "not logged in")
 
@@ -36,12 +39,21 @@ class MissingCredential(Exception):
     """The run has no credential to use. The message is shown to the user."""
 
 
+def expires_at(login: ClaudeLogin) -> datetime:
+    connected = login.connected_at if login.connected_at.tzinfo else login.connected_at.replace(tzinfo=timezone.utc)
+    return connected + timedelta(days=TOKEN_DAYS)
+
+
 def missing_reason(db: Session, tool: Tool, user: User) -> str | None:
     """Why this user cannot run this tool now, or None. Cheap: nothing is decrypted."""
     if tool.claude_mode == "user_login":
-        if db.get(ClaudeLogin, user.id) is None:
+        login = db.get(ClaudeLogin, user.id)
+        if login is None:
             return (f"{tool.name} runs on your own Claude account. Connect Claude on the Connections page, "
                     "then send your message again.")
+        if expires_at(login) <= now():
+            return ("Your Claude token has expired (they last a year). Run `claude setup-token` and connect again on "
+                    "the Connections page.")
         return None
     if not tool.has_key:
         return f"{tool.name} has no Claude key yet. Ask the {tool.owner_team or 'tool'} team's admins to set one."
@@ -82,8 +94,13 @@ def note_auth_failure(db: Session, tool: Tool, user: User, error: str) -> str:
 
 def user_status(db: Session, user: User) -> dict[str, Any]:
     login = db.get(ClaudeLogin, user.id)
-    return {"connected": login is not None, "last4": login.token_last4 if login else "",
-            "connectedAt": iso(login.connected_at) if login else None, "error": login.last_error if login else ""}
+    if login is None:
+        return {"connected": False, "last4": "", "connectedAt": None, "error": "", "expiresAt": None,
+                "expiresSoon": False, "expired": False}
+    ends = expires_at(login)
+    return {"connected": True, "last4": login.token_last4, "connectedAt": iso(login.connected_at),
+            "error": login.last_error, "expiresAt": iso(ends), "expired": ends <= now(),
+            "expiresSoon": now() < ends <= now() + timedelta(days=REMIND_DAYS)}
 
 
 def connect_user(db: Session, vault: Vault, user: User, token: str) -> dict[str, Any]:

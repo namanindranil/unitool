@@ -50,6 +50,7 @@ def env(tmp_path_factory):
         "DATA_DIR": str(tmp / "data"), "SECRET_KEY": "test-secret", "ENC_KEY": Fernet.generate_key().decode(),
         "DEV_LOGIN": "1", "ADMIN_EMAILS": "boss@unicommerce.com", "CLAUDE_BIN": str(API / "tests" / "fake_claude.py"),
         "PLAYBOOKS_DIR": str(playbooks), "REPOS_FILE": str(repos), "TOOLS_DIR": str(tools),
+        "RETENTION_SCHEDULE": "0",
         "FAKE_CLAUDE_LOG": str(tmp / "argv.jsonl"), "HOME": str(home), "WORKERS": "2", "WEB_DIST": str(tmp / "nodist"),
         "ENV": "test",
     })

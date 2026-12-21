@@ -35,6 +35,7 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 - [Building a tool](#building-a-tool)
 - [Connectors](#connectors)
 - [Teams and roles](#teams-and-roles)
+- [Retention](#retention)
 - [Claude access, caps and sharing](#claude-access-caps-and-sharing)
 - [Tests](#tests)
 - [Going to production](#going-to-production)
@@ -163,7 +164,20 @@ python3 -c "import secrets;from cryptography.fernet import Fernet;print('SECRET_
 ./run-local.sh
 ```
 
-The first run creates `api/.venv`, installs the Python packages, and builds the web app (`web/dist`). Then:
+The first run creates `api/.venv`, installs the Python packages, and builds the web app (`web/dist`).
+
+To keep it running on this Mac (starts at login, restarts if it stops, logs in `~/Library/Logs/unitool`), install it
+as a background service instead, and run only that copy:
+
+```bash
+scripts/service.sh install
+```
+
+`scripts/service.sh status | restart | logs | uninstall` manage it. After pulling a new version, rebuild the web
+app (`cd web && npm run build`) and run `scripts/service.sh restart`; database migrations run on start, so back up
+`platform.db` first.
+
+Then:
 1. Open http://localhost:8000. Until Google is set up, use the "Local test sign-in" box (`DEV_LOGIN=1`), which only works from the same machine.
 2. On **Admin → Knowledge**, click **Import seed docs**.
 3. On **Connections**, connect your Jira account with an Atlassian API token so the Approve button works, and your Kapture login so On-call debug can read tickets.
@@ -241,6 +255,10 @@ All settings come from `.env`; see `.env.example`.
 | `WORKER_SLOTS` | Turns run in parallel by each standalone worker process | `8` |
 | `RUN_ISOLATION` | `none`: runs use this machine's Claude config folder and MCP servers (local). `config`: each chat gets its own Claude config folder and only its tool's MCP servers. `container`: a locked-down container per turn. Required to be `config` or `container` outside local and test | `none` locally |
 | `RUN_BUDGET_MAX_USD` | The most one run may spend; also limited by what is left under the month's caps | `3` |
+| `RETAIN_CHATS_DAYS` | A chat untouched this long loses its text (messages, steps, drafts, files, Claude's transcript); its usage and cost stay. `0` keeps chats forever | `180` |
+| `RETAIN_RUN_LOGS_DAYS` | Raw run logs (`stream-*.jsonl`, `stderr-*.log`) are deleted after this many days. `0` keeps them | `30` |
+| `RETAIN_AUDIT_DAYS` | Audit entries are deleted after this many days, never fewer than 365 (the database refuses). `0` keeps them | `730` |
+| `RETENTION_SCHEDULE` | Run retention once a day from the API (`python -m platform_api.retention [--dry-run]` runs it by hand) | `1` |
 | `INSPECT_NODE_IMAGE` / `INSPECT_UV_IMAGE` | Images used to start npm and PyPI connectors in a locked-down container when a super admin inspects them. Pin them by digest in production | `node:22.24.0-bookworm-slim` / `ghcr.io/astral-sh/uv:python3.12-bookworm-slim` |
 
 Shared code clones are listed in `repos.yaml` (URL, branch, path, refresh interval).
@@ -387,6 +405,14 @@ make check          # lint, type checks, security scans, dependency audits, test
 make test           # tests only
 ```
 
+End-to-end browser tests drive the installed Google Chrome against a throwaway server (port 8020, temporary data,
+the fake Claude, dev sign-in): sign-in and a chat, Connect Claude, building, testing and publishing a tool, and the
+connector request checks. They run on this Mac only:
+
+```bash
+make e2e
+```
+
 The same suite runs against Postgres when `DATABASE_URL_FOR_TESTS` is set (start it with `docker compose up -d`):
 
 ```bash
@@ -430,11 +456,20 @@ The suite covers:
   - Sessions last one hour.
   - Every use is shown to all super admins.
 
+## Retention
+
+Once a day Unitool removes what it no longer needs: the text of chats untouched for 180 days (usage and cost are
+kept, so reports and caps still work), raw run logs after 30 days, and audit entries after two years. Chats with a
+reply in progress are never touched, and every run is audited with its counts. The periods are settings (see
+Configuration); `cd api && .venv/bin/python -m platform_api.retention --dry-run` shows what would go. Audit entries
+record a chat by its id, never its title, so the audit log holds no chat text.
+
 ## Claude access, caps and sharing
 
 - **Claude access, per tool.** A tool runs either on its own Anthropic key, shared by everyone who uses it, or on each
   person's own Claude account. For their own account, people run `claude setup-token` and paste the token on the
-  Connections page. There is no fallback to this machine's login or to a global key, even locally: without the
+  Connections page. Tokens last a year from when they are connected; people are reminded in the app a month before,
+  and an expired token is refused with what to do. There is no fallback to this machine's login or to a global key, even locally: without the
   credential, Unitool refuses the message and says what to do.
 - **At launch:** Info Lookup (Tech, open to everyone) runs on a key that Tech's admins set. CR solutioning (Product,
   also granted to Tech) and On-call debug (Tech) run on each person's own account.
