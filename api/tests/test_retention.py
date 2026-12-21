@@ -110,17 +110,24 @@ def test_postgres_still_refuses_other_audit_deletes(app):
 
     from platform_api.db import Audit, SessionLocal, now
     with SessionLocal() as db:
-        row = Audit(action="test_old_but_no_opt_in", at=now() - timedelta(days=800))
-        db.add(row)
+        old_row = Audit(action="test_pg_old", at=now() - timedelta(days=800))
+        young_row = Audit(action="test_pg_young", at=now() - timedelta(days=10))
+        db.add_all([old_row, young_row])
         db.commit()
+        old_id, young_id = old_row.id, young_row.id
+        delete = text("DELETE FROM audit WHERE id = :i")
         with pytest.raises(DBAPIError, match="append-only"):
-            db.execute(text("DELETE FROM audit WHERE id = :i"), {"i": row.id})      # no opt-in: refused
+            db.execute(delete, {"i": old_id})                  # old enough, but no opt-in: refused
         db.rollback()
         db.execute(text("SET LOCAL unitool.audit_retention = 'on'"))
-        young = db.query(Audit).order_by(Audit.id.desc()).first()
         with pytest.raises(DBAPIError, match="append-only"):
-            db.execute(text("DELETE FROM audit WHERE id = :i"), {"i": young.id})    # opted in, but too young
+            db.execute(delete, {"i": young_id})                # opted in, but younger than a year: refused
         db.rollback()
+        db.execute(text("SET LOCAL unitool.audit_retention = 'on'"))
+        db.execute(delete, {"i": old_id})                      # opted in and over a year old: allowed
+        db.commit()
+        db.expire_all()
+        assert db.get(Audit, old_id) is None and db.get(Audit, young_id) is not None
 
 
 def test_only_one_process_runs_it_per_day(app):
