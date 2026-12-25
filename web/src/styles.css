@@ -135,6 +135,10 @@ button { font-family: inherit; }
 .empty { display: flex; flex-direction: column; gap: 16px; padding: 32px 0; }
 .starter { min-height: 44px; padding: 10px 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--white); color: var(--text); font: 400 14px "Roboto", sans-serif; text-align: left; cursor: pointer; }
 .starter:hover { border-color: var(--purple-600); background: var(--purple-50); }
+.tool-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.tool-pick { display: flex; align-items: flex-start; gap: 12px; padding: 14px; border: 1px solid var(--border); border-radius: var(--r-md); background: var(--white); color: var(--text); font: 400 14px/1.45 "Roboto", sans-serif; text-align: left; cursor: pointer; }
+.tool-pick:hover { border-color: #141414; background: var(--bg-2); }
+.tool-pick-text { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .bubble-user { align-self: flex-end; max-width: 80%; background: var(--purple-50); border: 1px solid var(--purple-100); border-radius: var(--r-md); padding: 10px 14px; font-size: 15px; line-height: 1.45; white-space: pre-wrap; }
 .turn { display: flex; gap: 12px; align-items: flex-start; }
 .turn-mark { flex: 0 0 auto; width: 28px; height: 28px; border-radius: var(--r-sm); background: var(--purple-600); color: var(--white); display: inline-flex; align-items: center; justify-content: center; font-size: 11px; font-weight: 500; }

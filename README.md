@@ -47,7 +47,7 @@ Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claud
 - Role-based access: each role has a set of tools, and admins can give one person an extra tool. Users can request a locked tool, and admins grant or decline it.
 
 **Chat**
-- One tool per chat. Follow-up messages continue the same Claude session.
+- One tool per chat. **New chat** asks which of your tools to use; with only one tool it opens that one directly. Follow-up messages continue the same Claude session.
 - A live activity panel shows each step: Jira reads, code reads, replica queries, logs, knowledge base lookups.
 - Documents the tool writes appear as download cards, and every proposed Jira comment appears as an Approve card.
 

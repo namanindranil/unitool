@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { api, ago, Budget, Conversation, ConversationSummary, duration, Me, modelLabel, money, Proposal, RunEventT, RunT, Skill } from "../api";
 import { Alert, Check, Chevron, Download, External, FileText, Lock, Pencil, Plus, Send, Shield, Spinner, Trash } from "../components/Icons";
-import { Link, navigate } from "../router";
+import { Link, navigate, useQueryParam } from "../router";
 
 type Props = {
   me: Me; skills: Skill[]; convs: ConversationSummary[]; path: string;
@@ -26,7 +26,6 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   const mine = skills.filter((s) => s.granted);
   const [conv, setConv] = useState<Conversation | null>(null);
   const [live, setLive] = useState<Live>(emptyLive);
-  const [newSkill, setNewSkill] = useState<string | null>(null);
   const [newModel, setNewModel] = useState("");
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
@@ -34,8 +33,13 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   const [files, setFiles] = useState<{ name: string; size: number }[]>([]);
   const es = useRef<EventSource | null>(null);
   const bottom = useRef<HTMLDivElement | null>(null);
+  const composer = useRef<HTMLTextAreaElement | null>(null);
 
-  const skillId = conv?.skillId ?? newSkill ?? mine[0]?.id ?? null;
+  // A new chat's tool comes from the URL (/?skill=<id>). Without one the person picks, unless they have a single tool.
+  const asked = useQueryParam("skill");
+  const newSkill = cid ? null : (mine.find((s) => s.id === asked) ?? (mine.length === 1 ? mine[0] : null))?.id ?? null;
+  const picking = !cid && !conv && !newSkill && mine.length > 0;
+  const skillId = conv?.skillId ?? newSkill;
   const special = !!conv && conv.mode !== "chat";            // a private draft test, or a tool-builder chat
   const skill = (special ? null : skills.find((s) => s.id === skillId)) ?? (special && conv ? stand_in(conv) : null);
   const chosenModel = (conv ? conv.model : newModel) || skill?.model || "";
@@ -91,10 +95,10 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   }, [cid, load, follow]);
 
   useEffect(() => {
-    const q = new URLSearchParams(location.search).get("skill");
-    if (!cid && q) setNewSkill(q);
-    if (!cid) setNewModel("");
-  }, [cid, path]);
+    if (cid) return;
+    setNewModel("");
+    if (newSkill) composer.current?.focus();
+  }, [cid, newSkill]);
 
   useEffect(() => { bottom.current?.scrollIntoView({ block: "end" }); }, [conv?.messages.length, live.steps.length, live.texts.length]);
 
@@ -131,13 +135,13 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
   return (
     <div className="chat">
       <aside className="chat-side" aria-label="Tools and recent chats">
-        <button className="btn btn-primary btn-block" onClick={() => { setNewSkill(null); navigate("/"); }}><Plus /> New chat</button>
+        <button className="btn btn-primary btn-block" onClick={() => navigate("/")}><Plus /> New chat</button>
         <section>
           <h2 className="side-h">Your tools</h2>
           {mine.length === 0 && <p className="muted small">No tools yet. Ask an admin to give your role access.</p>}
           {mine.map((s) => (
             <button key={s.id} className={"skill-row" + (!cid && skillId === s.id ? " selected" : "")}
-                    onClick={() => { setNewSkill(s.id); navigate(`/?skill=${s.id}`); }}>
+                    onClick={() => navigate(`/?skill=${s.id}`)}>
               <span className={"skill-mark" + (!cid && skillId === s.id ? " on" : "")} aria-hidden="true">{s.mark}</span>{s.name}
             </button>
           ))}
@@ -199,7 +203,21 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
                 </div>
               </div>
             )}
-            {!conv && !skill && <div className="empty"><h1 className="h1">No tools yet</h1><p className="lead">An admin needs to give your role at least one tool.</p></div>}
+            {picking && (
+              <div className="empty">
+                <h1 className="h1">Which tool do you want to use?</h1>
+                <p className="lead">Each chat uses one tool. Pick one to start.</p>
+                <div className="tool-picks">
+                  {mine.map((s) => (
+                    <button key={s.id} className="tool-pick" onClick={() => navigate(`/?skill=${s.id}`)}>
+                      <span className="skill-mark big" aria-hidden="true">{s.mark}</span>
+                      <span className="tool-pick-text"><span className="strong">{s.name}</span><span className="muted small">{s.description}</span></span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {!cid && !conv && mine.length === 0 && <div className="empty"><h1 className="h1">No tools yet</h1><p className="lead">An admin needs to give your role at least one tool.</p></div>}
 
             {conv?.messages.map((m) => m.role === "user" ? (
               <div key={m.id} className="bubble-user">{m.content}</div>
@@ -229,8 +247,8 @@ export function Chat({ me, skills, convs, path, reloadConvs, reloadSkills }: Pro
           {skill && !blocked && outOfBudget && skill.budget && <AskForMore skill={skill} budget={skill.budget} onDone={reloadSkills} />}
           <form className="composer" onSubmit={(e) => { e.preventDefault(); send(); }}>
             <label htmlFor="composer" className="sr-only">Message</label>
-            <textarea id="composer" rows={2} value={text} disabled={!skill || !!blocked}
-                      placeholder={skill ? (conv ? "Reply, or ask a follow-up" : `Message ${skill.name}`) : "No tool available"}
+            <textarea id="composer" ref={composer} rows={2} value={text} disabled={!skill || !!blocked}
+                      placeholder={skill ? (conv ? "Reply, or ask a follow-up" : `Message ${skill.name}`) : picking ? "Pick a tool to start" : cid ? "Loading…" : "No tool available"}
                       onChange={(e) => setText(e.target.value)}
                       onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); if (!busy) send(); } }} />
             <div className="composer-row">
