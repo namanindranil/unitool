@@ -1,4 +1,5 @@
 """The uniware-oncall graph: past tickets as module > sub-module > issue > solution, kept apart from the main graph."""
+import itertools
 import json
 import uuid
 from datetime import datetime
@@ -9,6 +10,8 @@ import pytest
 from tests.test_code_changes import _end, _live_run
 from tests.test_knowledge import kbdb  # noqa: F401 - fixture
 
+KEYS = itertools.count(1)           # not random: ten random digits in a row read as a phone number, which is refused
+
 
 def _ticket() -> str:
     return "UC" + str(uuid.uuid4().int)[:8]
@@ -17,7 +20,7 @@ def _ticket() -> str:
 def _issue(word: str, *, key: str = "", solved: bool = True, tenant: str = "examplebrand", module: str = "Outbound",
            sub_module: str = "Picklist", title: str = "") -> dict:
     ev = [{"ticket": _ticket(), "tenant": tenant, "date": "2026-08-14"}]
-    return {"key": key or f"k-{uuid.uuid4().hex[:10]}", "module": module, "sub_module": sub_module,
+    return {"key": key or f"k-{next(KEYS)}", "module": module, "sub_module": sub_module,
             "title": title or f"Picklist {word} stays open", "symptoms": f"The {word} picklist cannot be closed.",
             "errors": [f"{word}Exception"], "keywords": ["picklist", word],
             "solutions": [{"key": "s1", "cause": "The putback was pending.", "steps": "Complete the putback, then close it.",
