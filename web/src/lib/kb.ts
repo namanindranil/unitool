@@ -52,3 +52,11 @@ export function visibleNodes(g: Graph, hidden: Set<string>): Set<number> {
   for (const n of g.nodes) if (n.type === "topic" && shown.has(n.id) && (deg.get(n.id) ?? 0) > 0 && !visDeg.get(n.id)) shown.delete(n.id);
   return shown;
 }
+
+/** Shows or hides a group. On-call notes come with the levels above them, so they are never drawn without their links. */
+export function toggled(hidden: Set<string>, group: string): Set<string> {
+  const next = new Set(hidden), levels = ["oncall", "oncall_issue", "oncall_solution"], at = levels.indexOf(group);
+  const show = hidden.has(group);
+  for (const x of at < 0 ? [group] : show ? levels.slice(0, at + 1) : levels.slice(at)) if (show) next.delete(x); else next.add(x);
+  return next;
+}

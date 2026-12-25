@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, Simulation, SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
+import type { SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ago, api } from "../api";
 import { Alert, Download, External } from "../components/Icons";
 import { UnitoolLogo } from "../components/UnitoolLogo";
-import { colorOf, DEFAULT_HIDDEN, Fact, GNode, Graph, GROUP_COLORS, GROUP_LABEL, groupOf, Hit, labelOf, Note, radius, visibleNodes } from "../lib/kb";
+import { colorOf, DEFAULT_HIDDEN, Fact, GNode, Graph, GROUP_COLORS, GROUP_LABEL, groupOf, Hit, labelOf, Note, radius, toggled, visibleNodes } from "../lib/kb";
+import { Galaxy, layoutGalaxies } from "../lib/layout";
 
 type SimNode = GNode & SimulationNodeDatum & { deg: number; r: number; color: string; group: string };
 type SimLink = SimulationLinkDatum<SimNode>;
@@ -36,7 +37,7 @@ export function KnowledgeGraph() {
   const S = useRef({
     view: { x: 0, y: 0, k: 1 } as View, w: 800, h: 600, dpr: 1,
     nodes: [] as SimNode[], links: [] as SimLink[], byId: new Map<number, SimNode>(),
-    sim: null as Simulation<SimNode, SimLink> | null, fitted: false,
+    galaxies: [] as Galaxy<SimNode>[], fitted: false,
     hover: null as number | null, selected: null as number | null, neighbours: new Set<number>(), hitIds: new Set<number>(),
     showAll: false, raf: 0, anim: 0, pendingFocus: null as number | null, labelW: new Map<number, [string, number]>(),
   });
@@ -88,13 +89,13 @@ export function KnowledgeGraph() {
       const isSel = n.id === s.selected, isNb = s.neighbours.has(n.id), isHit = s.hitIds.has(n.id);
       const dim = (focus && !isSel && !isNb) || (!focus && searchOn && !isHit);
       ctx.globalAlpha = dim ? 0.16 : 1;
-      ctx.beginPath(); ctx.arc(n.x!, n.y!, n.r, 0, Math.PI * 2);
+      ctx.beginPath(); ctx.arc(n.x!, n.y!, Math.max(n.r, 1.3 / k), 0, Math.PI * 2);     // still a visible dot when zoomed out
       ctx.fillStyle = n.color; ctx.fill();
       if (isSel) { ctx.lineWidth = 3 / k; ctx.strokeStyle = "#111111"; ctx.stroke(); }
       else if (isHit) { ctx.lineWidth = 3 / k; ctx.strokeStyle = "#f5a623"; ctx.stroke(); }
       else if (n.stale) { ctx.lineWidth = 2 / k; ctx.strokeStyle = "#b71c1c"; ctx.stroke(); }
       else if (n.id === s.hover) { ctx.lineWidth = 2 / k; ctx.strokeStyle = "#111111"; ctx.stroke(); }
-      else { ctx.lineWidth = 1 / k; ctx.strokeStyle = "#ffffff"; ctx.stroke(); }
+      else if (n.r * k > 3) { ctx.lineWidth = 1 / k; ctx.strokeStyle = "#ffffff"; ctx.stroke(); }
     }
     ctx.globalAlpha = 1;
     ctx.restore();
@@ -111,6 +112,18 @@ export function KnowledgeGraph() {
       for (let r = r0; r <= r1; r++) for (let cc = c0; cc <= c1; cc++) taken.add(r * cols + cc);
       return true;
     };
+    if (s.galaxies.length > 1) {
+      ctx.font = '500 16px "Roboto", "Helvetica Neue", Arial, sans-serif';
+      ctx.textAlign = "center"; ctx.strokeStyle = "rgba(250,250,250,0.92)"; ctx.lineWidth = 5;
+      for (const c of s.galaxies) {
+        const t = `${c.label} · ${c.nodes.length.toLocaleString()}`, gx = c.x * k + x, gy = Math.max(16, (c.y - c.r) * k + y - 18);
+        if (gx < 0 || gx > s.w || (c.y + c.r) * k + y < 0 || gy > s.h) continue;
+        const w = ctx.measureText(t).width;
+        ctx.globalAlpha = 1; ctx.strokeText(t, gx, gy); ctx.fillStyle = "#212121"; ctx.fillText(t, gx, gy);
+        fits(gx - w / 2 - 4, gy - 11, w + 8, 22, true);
+      }
+      ctx.textAlign = "start"; ctx.font = LABEL_FONT;
+    }
     const cand: [SimNode, number][] = [];
     const allZoom = k >= 1.6;
     for (const n of s.nodes) {
@@ -120,7 +133,8 @@ export function KnowledgeGraph() {
       if (isSel || n.id === s.hover) p = 0;
       else if (isNb || isHit) p = 1;
       else if (focus || searchOn) p = s.showAll ? 3 : -1;
-      else if (n.deg >= 8 || n.facts >= 3 || n.type === "domain") p = 2;
+      else if (n.type === "domain" || n.type === "oncall_module" || n.type === "oncall_root") p = 1.5;
+      else if ((n.deg >= 8 || n.facts >= 3) && (n.group === "oncall" || !n.type.startsWith("oncall") || n.r * k >= 4)) p = 2;
       else if (s.showAll || allZoom || n.r * k >= 9) p = 3;
       if (p >= 0) cand.push([n, p]);
     }
@@ -174,8 +188,9 @@ export function KnowledgeGraph() {
     if (!s.nodes.length) return;
     let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
     for (const n of s.nodes) { x0 = Math.min(x0, n.x!); x1 = Math.max(x1, n.x!); y0 = Math.min(y0, n.y!); y1 = Math.max(y1, n.y!); }
-    const pad = 60, bw = Math.max(80, x1 - x0) + pad * 2, bh = Math.max(80, y1 - y0) + pad * 2;
-    const k = Math.min(MAX_K, Math.max(MIN_K, Math.min(s.w / bw, s.h / bh)));
+    // Room for labels: some in the graph's own units, some in pixels, which count for more the further out the view is.
+    const many = s.galaxies.length > 1, pad = 60, bw = Math.max(80, x1 - x0) + pad * 2, bh = Math.max(80, y1 - y0) + pad * 2;
+    const k = Math.min(MAX_K, Math.max(MIN_K, Math.min((s.w - (many ? 150 : 0)) / bw, (s.h - (many ? 80 : 0)) / bh)));
     const v = { k, x: s.w / 2 - ((x0 + x1) / 2) * k, y: s.h / 2 - ((y0 + y1) / 2) * k };
     if (animate) animateTo(v); else setView(v);
   }, [animateTo, setView]);
@@ -208,48 +223,29 @@ export function KnowledgeGraph() {
     const deg = new Map<number, number>();
     const edges = g.edges.filter((e) => shown.has(e.source) && shown.has(e.target));
     for (const e of edges) { deg.set(e.source, (deg.get(e.source) ?? 0) + 1); deg.set(e.target, (deg.get(e.target) ?? 0) + 1); }
-    const nbrPos = new Map<number, { x: number; y: number }>();
-    for (const e of edges) {
-      const a = prev.get(e.source), b = prev.get(e.target);
-      if (a && !prev.has(e.target) && !nbrPos.has(e.target)) nbrPos.set(e.target, { x: a.x!, y: a.y! });
-      if (b && !prev.has(e.source) && !nbrPos.has(e.source)) nbrPos.set(e.source, { x: b.x!, y: b.y! });
-    }
     const nodes: SimNode[] = g.nodes.filter((n) => shown.has(n.id)).map((n) => {
-      const p = prev.get(n.id), d = deg.get(n.id) ?? 0, near = nbrPos.get(n.id);
-      const jitter = () => (Math.random() - 0.5) * 40;
-      return {
-        ...n, deg: d, r: radius(n, d), color: colorOf(n), group: groupOf(n),
-        x: p?.x ?? (near ? near.x + jitter() : undefined), y: p?.y ?? (near ? near.y + jitter() : undefined),
-      };
+      const p = prev.get(n.id), d = deg.get(n.id) ?? 0;
+      return { ...n, deg: d, r: radius(n, d), color: colorOf(n), group: groupOf(n), x: p?.x, y: p?.y };
     });
-    const links: SimLink[] = edges.map((e) => ({ source: e.source, target: e.target }));
-    s.sim?.stop();
-    const big = nodes.length > 600;
-    const sim = forceSimulation(nodes)
-      .force("link", forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(big ? 34 : 55).strength(0.5))
-      .force("charge", forceManyBody<SimNode>().strength(big ? -70 : -150).distanceMax(900).theta(0.95))
-      .force("collide", forceCollide<SimNode>().radius((d) => d.r + 3))
-      .force("x", forceX(0).strength(0.06))
-      .force("y", forceY(0).strength(0.06))
-      .stop();
-    const fresh = nodes.filter((n) => !prev.has(n.id)).length;
-    const warm = prev.size > 0 && fresh < nodes.length * 0.3;
-    sim.alpha(warm ? 0.3 : 1);
-    sim.tick(warm ? 80 : big ? 220 : 300);
-    if (prev.size > 0 && !warm) s.fitted = false;      // many notes came in: re-fit once laid out
-    sim.on("tick", schedule);
-    s.sim = sim; s.nodes = nodes; s.links = links; s.byId = new Map(nodes.map((n) => [n.id, n]));
+    s.galaxies.forEach((c) => c.sim?.stop());
+    const placed = (c: Galaxy<SimNode>[]) => c.map((x) => `${x.key}:${Math.round(x.r / 200)}`).join();
+    const was = placed(s.galaxies);
+    s.galaxies = layoutGalaxies(g, nodes, edges, s.galaxies);
+    s.galaxies.forEach((c) => c.sim?.on("tick", schedule));
+    if (prev.size > 0 && placed(s.galaxies) !== was) s.fitted = false;      // clusters came, went or moved: re-fit
+    s.nodes = nodes; s.byId = new Map(nodes.map((n) => [n.id, n]));
+    s.links = edges.map((e) => ({ source: s.byId.get(e.source)!, target: s.byId.get(e.target)! }));
     s.labelW.clear();
     if (!s.fitted) { const first = prev.size === 0; s.fitted = true; fitView(!first); } else schedule();
     if (s.pendingFocus != null && s.byId.has(s.pendingFocus)) { centerOn(s.pendingFocus); s.pendingFocus = null; }
-    return () => { sim.stop(); };
+    return () => { s.galaxies.forEach((c) => c.sim?.stop()); };
   }, [g, shown, schedule, fitView, centerOn]);
 
   // A node linked from the URL whose type is hidden: switch its type on.
   useEffect(() => {
     if (!g || selected == null) return;
     const n = g.nodes.find((x) => x.id === selected);
-    if (n && hidden.has(groupOf(n))) { setHidden((h) => { const x = new Set(h); x.delete(groupOf(n)); return x; }); S.current.pendingFocus = selected; }
+    if (n && hidden.has(groupOf(n))) { setHidden((h) => (h.has(groupOf(n)) ? toggled(h, groupOf(n)) : h)); S.current.pendingFocus = selected; }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [g]);
 
@@ -288,7 +284,7 @@ export function KnowledgeGraph() {
     setSelected(id);
     if (!shown.has(id)) {
       S.current.pendingFocus = id;
-      setHidden((h) => { const x = new Set(h); x.delete(groupOf(n)); return x; });
+      setHidden((h) => (h.has(groupOf(n)) ? toggled(h, groupOf(n)) : h));
     } else centerOn(id);
   }, [g, shown, centerOn]);
 
@@ -318,11 +314,11 @@ export function KnowledgeGraph() {
     const pos = (e: { clientX: number; clientY: number }) => { const r = c.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top] as const; };
     const nodeAt = (px: number, py: number) => {
       const v = s.view, wx = (px - v.x) / v.k, wy = (py - v.y) / v.k;
-      const n = s.sim?.find(wx, wy, 18 / v.k + 14);
-      if (!n) return null;
-      const d = Math.hypot(n.x! - wx, n.y! - wy);
-      return d <= n.r + 6 / v.k ? n : null;
+      let best: SimNode | null = null, by = 6 / v.k;
+      for (const n of s.nodes) { const d = Math.hypot(n.x! - wx, n.y! - wy) - n.r; if (d <= by) { best = n; by = d; } }
+      return best;
     };
+    const simOf = (n: SimNode) => s.galaxies.find((c) => c.nodes.includes(n))?.sim;
     const pointers = new Map<number, [number, number]>();
     let mode: "none" | "pan" | "node" | "pinch" = "none";
     let start = { px: 0, py: 0, vx: 0, vy: 0 }, moved = false, dragNode: SimNode | null = null, pinch = { d: 0, k: 1 };
@@ -367,7 +363,8 @@ export function KnowledgeGraph() {
       if (mode === "pan" && moved) { c.style.cursor = "grabbing"; setView({ ...s.view, x: start.vx + px - start.px, y: start.vy + py - start.py }); }
       if (mode === "node" && dragNode && moved) {
         dragNode.fx = (px - s.view.x) / s.view.k; dragNode.fy = (py - s.view.y) / s.view.k;
-        s.sim?.alphaTarget(0.15).restart();
+        const sim = simOf(dragNode);
+        if (sim) sim.alphaTarget(0.15).restart(); else { dragNode.x = dragNode.fx; dragNode.y = dragNode.fy; schedule(); }
       }
     };
     const onUp = (e: PointerEvent) => {
@@ -376,7 +373,7 @@ export function KnowledgeGraph() {
       if (mode === "node" && dragNode) {
         if (!moved) { const id = dragNode.id; setSelected((cur) => (cur === id ? null : id)); }
         dragNode.fx = null; dragNode.fy = null;
-        s.sim?.alphaTarget(0);
+        simOf(dragNode)?.alphaTarget(0);
       } else if (mode === "pan" && !moved) setSelected(null);
       mode = "none"; dragNode = null;
       c.style.cursor = s.hover != null ? "pointer" : "grab";
@@ -428,7 +425,7 @@ export function KnowledgeGraph() {
   if (err) return <div className="center-page"><div className="note note-danger">{err}</div></div>;
   if (!g) return <div className="center-page"><span className="muted">Loading the graph…</span></div>;
 
-  const toggle = (t: string) => setHidden((h) => { const x = new Set(h); if (x.has(t)) x.delete(t); else x.add(t); return x; });
+  const toggle = (t: string) => setHidden((h) => toggled(h, t));
 
   return (
     <div className="kbg">

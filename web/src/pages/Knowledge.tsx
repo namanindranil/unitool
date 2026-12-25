@@ -1,19 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { forceCenter, forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY, SimulationLinkDatum, SimulationNodeDatum } from "d3-force";
 import { ago, api } from "../api";
 import { Alert, Download, External } from "../components/Icons";
-import { colorOf, DEFAULT_HIDDEN, Fact, GNode, Graph, GROUP_COLORS, GROUP_LABEL, groupOf, labelOf, Note, visibleNodes } from "../lib/kb";
+import { colorOf, DEFAULT_HIDDEN, Fact, GNode, Graph, GROUP_COLORS, GROUP_LABEL, groupOf, labelOf, Note, toggled, visibleNodes } from "../lib/kb";
+import { layoutGalaxies, LNode } from "../lib/layout";
 
-type SimNode = GNode & SimulationNodeDatum;
-type SimLink = SimulationLinkDatum<SimNode> & { rel: string };
-
-const W = 1000, H = 640;
+type SimNode = GNode & LNode;
 
 export function Knowledge() {
   const [g, setG] = useState<Graph | null>(null);
   const [selected, setSelected] = useState<number | null>(null);
   const [note, setNote] = useState<Note | null>(null);
-  const [hidden, setHidden] = useState<Set<string>>(new Set(DEFAULT_HIDDEN));     // ~1,100 help pages: off by default
+  const [hidden, setHidden] = useState<Set<string>>(new Set(DEFAULT_HIDDEN));     // ~1,100 help pages: off by default, as is the on-call graph
   const [sites, setSites] = useState<{ state: string; site: string; done: number; total: number; created: number; updated: number; errors: string[] } | null>(null);
   const [query, setQuery] = useState("");
   const [staleOnly, setStaleOnly] = useState(false);
@@ -39,25 +36,18 @@ export function Knowledge() {
   const shown = useMemo(() => (g ? visibleNodes(g, hidden) : new Set<number>()), [g, hidden]);
   const laid = useMemo(() => {
     if (!g) return null;
-    const nodes: SimNode[] = g.nodes.filter((n) => shown.has(n.id)).map((n) => ({ ...n }));
-    const ids = new Set(nodes.map((n) => n.id));
-    const links: SimLink[] = g.edges.filter((e) => ids.has(e.source) && ids.has(e.target))
-      .map((e) => ({ source: e.source, target: e.target, rel: e.rel }));
-    const sim = forceSimulation(nodes)
-      .force("link", forceLink<SimNode, SimLink>(links).id((d) => d.id).distance(60).strength(0.6))
-      .force("charge", forceManyBody().strength(-160))
-      .force("center", forceCenter(W / 2, H / 2))
-      .force("collide", forceCollide<SimNode>().radius((d) => radius(d) + 6))
-      .force("x", forceX(W / 2).strength(0.07))      // keeps separate clusters on screen
-      .force("y", forceY(H / 2).strength(0.07))
-      .stop();
-    sim.tick(320);
-    // Fit the view to the laid-out graph (with room for labels).
-    const xs = nodes.length ? nodes.map((n) => n.x ?? 0) : [W / 2], ys = nodes.length ? nodes.map((n) => n.y ?? 0) : [H / 2];
-    const pad = 60;
-    const minX = Math.min(...xs) - pad, maxX = Math.max(...xs) + pad * 2.5, minY = Math.min(...ys) - pad, maxY = Math.max(...ys) + pad;
+    const nodes: SimNode[] = g.nodes.filter((n) => shown.has(n.id)).map((n) => ({ ...n, r: radius(n) }));
+    const byId = new Map(nodes.map((n) => [n.id, n]));
+    const edges = g.edges.filter((e) => byId.has(e.source) && byId.has(e.target));
+    const galaxies = layoutGalaxies(g, nodes, edges);
+    const links = edges.map((e) => ({ s: byId.get(e.source)!, t: byId.get(e.target)! }));
+    // Fit the view to the laid-out graphs (with room for labels). reduce, not Math.min(...): there can be 12,000 notes.
+    const lo = (k: "x" | "y") => nodes.reduce((m, n) => Math.min(m, n[k]!), nodes.length ? Infinity : 0);
+    const hi = (k: "x" | "y") => nodes.reduce((m, n) => Math.max(m, n[k]!), nodes.length ? -Infinity : 0);
+    const pad = 60, side = galaxies.length > 1 ? (hi("x") - lo("x")) * 0.08 : 0;
+    const minX = lo("x") - pad - side, maxX = hi("x") + pad * 2.5 + side, minY = lo("y") - pad - side / 2, maxY = hi("y") + pad;
     const box = { x: minX, y: minY, w: Math.max(200, maxX - minX), h: Math.max(160, maxY - minY) };
-    return { nodes, links, box };
+    return { nodes, links, box, galaxies };
   }, [g, shown]);
 
   const q = query.trim().toLowerCase();
@@ -81,6 +71,35 @@ export function Knowledge() {
     catch (e) { setMsg((e as Error).message); }
     finally { setBusy(""); }
   }
+
+  // Kept between pans and zooms: with the on-call graph on there are over 12,000 notes to draw.
+  const close = view.k > 1.6;
+  const drawing = useMemo(() => laid && (
+    <>
+      {laid.galaxies.length > 1 && laid.galaxies.map((c) => (
+        <text key={c.key} x={c.x} y={c.y - c.r - laid.box.w / 80} textAnchor="middle" fontSize={laid.box.w / 55} fontWeight={500} fill="#212121">{c.label}</text>
+      ))}
+      {laid.links.map((l, i) => {
+        const { s, t } = l;
+        if (!visible(s) || !visible(t)) return null;
+        const hot = selected != null && (s.id === selected || t.id === selected);
+        return <line key={i} x1={s.x} y1={s.y} x2={t.x} y2={t.y} stroke={hot ? "#5d3c8c" : "#cccccc"} strokeWidth={hot ? 1.6 : 0.8} />;
+      })}
+      {laid.nodes.filter(visible).map((n) => {
+        const dim = (q && !matches(n)) || (selected != null && n.id !== selected && !neighbourIds.has(n.id));
+        const showLabel = n.id === selected || neighbourIds.has(n.id) || (q && matches(n)) || n.facts >= 3 || close;
+        return (
+          <g key={n.id} transform={`translate(${n.x} ${n.y})`} style={{ cursor: "pointer", opacity: dim ? 0.25 : 1 }}
+             onClick={(e) => { e.stopPropagation(); setSelected(n.id === selected ? null : n.id); }}>
+            <circle r={radius(n)} fill={colorOf(n)} stroke={n.id === selected ? "#212121" : n.stale ? "#b71c1c" : "#ffffff"} strokeWidth={n.id === selected || n.stale ? 2 : 1} />
+            <title>{`${n.title} (${labelOf(n)}) · ${n.facts} facts`}</title>
+            {showLabel && <text x={radius(n) + 4} y={4} fontSize={11} fill="#212121" style={{ pointerEvents: "none" }}>{n.title.length > 34 ? n.title.slice(0, 33) + "…" : n.title}</text>}
+          </g>
+        );
+      })}
+    </>
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  ), [laid, selected, neighbourIds, q, staleOnly, close]);
 
   if (!g || !laid) return <p className="muted">Loading…</p>;
   const empty = g.nodes.length === 0;
@@ -147,7 +166,7 @@ export function Knowledge() {
             <div className="kb-legend">
               {types.map(([t, n]) => (
                 <button key={t} className={"kb-type" + (hidden.has(t) ? " off" : "")} aria-pressed={!hidden.has(t)}
-                        onClick={() => setHidden((h) => { const x = new Set(h); if (x.has(t)) x.delete(t); else x.add(t); return x; })}>
+                        onClick={() => setHidden((h) => toggled(h, t))}>
                   <span className="kb-dot" style={{ background: GROUP_COLORS[t] ?? "#8d8d8d" }} aria-hidden="true" />{GROUP_LABEL[t] ?? t} · {n}
                 </button>
               ))}
@@ -158,24 +177,7 @@ export function Knowledge() {
                  onMouseMove={(e) => { if (drag.current) setView({ ...view, x: drag.current.vx + (e.clientX - drag.current.x) / view.k, y: drag.current.vy + (e.clientY - drag.current.y) / view.k }); }}
                  onMouseUp={() => { drag.current = null; }} onMouseLeave={() => { drag.current = null; }}>
               <g transform={`translate(${laid.box.x + laid.box.w / 2} ${laid.box.y + laid.box.h / 2}) scale(${view.k}) translate(${-(laid.box.x + laid.box.w / 2) + view.x} ${-(laid.box.y + laid.box.h / 2) + view.y})`}>
-                {laid.links.map((l, i) => {
-                  const s = l.source as SimNode, t = l.target as SimNode;
-                  if (!visible(s) || !visible(t)) return null;
-                  const hot = selected != null && (s.id === selected || t.id === selected);
-                  return <line key={i} x1={s.x} y1={s.y} x2={t.x} y2={t.y} stroke={hot ? "#5d3c8c" : "#cccccc"} strokeWidth={hot ? 1.6 : 0.8} />;
-                })}
-                {laid.nodes.filter(visible).map((n) => {
-                  const dim = (q && !matches(n)) || (selected != null && n.id !== selected && !neighbourIds.has(n.id));
-                  const showLabel = n.id === selected || neighbourIds.has(n.id) || (q && matches(n)) || n.facts >= 3 || view.k > 1.6;
-                  return (
-                    <g key={n.id} transform={`translate(${n.x} ${n.y})`} style={{ cursor: "pointer", opacity: dim ? 0.25 : 1 }}
-                       onClick={(e) => { e.stopPropagation(); setSelected(n.id === selected ? null : n.id); }}>
-                      <circle r={radius(n)} fill={colorOf(n)} stroke={n.id === selected ? "#212121" : n.stale ? "#b71c1c" : "#ffffff"} strokeWidth={n.id === selected || n.stale ? 2 : 1} />
-                      <title>{`${n.title} (${labelOf(n)}) · ${n.facts} facts`}</title>
-                      {showLabel && <text x={radius(n) + 4} y={4} fontSize={11} fill="#212121" style={{ pointerEvents: "none" }}>{n.title.length > 34 ? n.title.slice(0, 33) + "…" : n.title}</text>}
-                    </g>
-                  );
-                })}
+                {drawing}
               </g>
             </svg>
             <p className="muted small kb-hint">Scroll to zoom, drag to pan, click a note to see its facts. Bigger nodes hold more facts; a red ring means a cited line of code changed.</p>
