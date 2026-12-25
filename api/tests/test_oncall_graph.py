@@ -67,6 +67,11 @@ def test_import_holds_back_bad_issues_and_loads_the_rest(kbdb, word):  # noqa: F
     ("The password reset email does not arrive", True), ("Regenerate the API key in channel settings", True),
     ("Recharge fails with payment pending", True),
     ("password: Abcd@1234", False), ("token=not-a-real-one", False), ("password is Abc12345", False),
+    ("refresh_token: not-a-real-one", False), ('"soapPassword": "not-a-real-one"', False),
+    ("tenantAccessSecret=not-a-real-one", False), ("<soapPassword>not-a-real-one</soapPassword>", False),
+    ("The refresh_token has expired, so reconnect the channel", True), ("Enter the soapPassword again", True),
+    ("Set tokenExpiry: 3600", True), ('The response had "nextToken": null', True),
+    ("password: nullable-1", False),
     ("call 9876543210", False), ("refund of Rs. 5,000", False), ("write to a@b.co", False)])
 def test_personal_data_check_allows_talking_about_passwords_but_not_one(text, ok):
     from platform_api import oncall_graph as og
@@ -91,6 +96,19 @@ def test_search_ranks_solved_issues_above_unsolved_ones(kbdb, word):  # noqa: F8
     assert hits[0]["id"].startswith("OCI-") and hits[0]["solutions"][0]["id"].startswith("OCS-")
     ev = hits[0]["solutions"][0]["evidence"][0]
     assert ev["tenant"] == "examplebrand" and ev["date"] == "2026-08-14" and ev["ticket"].startswith("UC")
+
+
+def test_search_puts_the_issue_with_more_tickets_first(kbdb, word):  # noqa: F811
+    from platform_api import oncall_graph as og
+    db, _, _ = kbdb
+    common, rare = _issue(word), _issue(word)
+    ev = common["solutions"][0]["evidence"][0]
+    common["solutions"][0]["evidence"] = [{**ev, "ticket": f"UC{500000 + i}"} for i in range(40)]
+    exact = _issue(f"{word} wave label")
+    _load(db, rare, common, exact)
+    counts = [len(h["solutions"][0]["evidence"]) for h in og.search(db, f"{word} picklist")][:2]
+    assert counts[0] == 40
+    assert "wave label" in og.search(db, f"{word} wave label")[0]["title"]     # a closer match still wins
 
 
 def test_search_marks_the_same_tenant_first_without_hiding_others(kbdb, word):  # noqa: F811

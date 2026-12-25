@@ -14,6 +14,7 @@ Load a formatted file (one JSON issue per line):  python -m platform_api.oncall_
 from __future__ import annotations
 
 import json
+import math
 import re
 import uuid
 from collections.abc import Iterable
@@ -59,12 +60,14 @@ SENSITIVE = [
     (re.compile(r"[\w.+-]+@[\w-]+\.\w+"), "an email address"),
     (re.compile(r"(?<!\d)(?:\+?91[ -]?)?[6-9]\d{4}[ -]?\d{5}(?!\d)"), "a phone number"),
     (re.compile(r"(?:₹|\$|\b(?:INR|Rs)\b\.?)\s?\d|\d\s?(?:lakhs?|lacs?|crores?)\b", re.I), "a money figure"),
-    (re.compile(r"\b(?:password|passwd|pwd|secret|api[_ -]?key|token)\s*[:=]\s*\S{4,}"
+    # no \b in front: the word also ends names such as refresh_token and soapPassword
+    (re.compile(r"(?:password|passwd|pwd|secret|api[_ -]?key|token)[\"']?\s*[:=>]\s*(?!null\b)[^\s<]{4,}"
                 r"|\b(?:password|passwd|pwd|secret|api[_ -]?key|token)\s+is\s+(?=\S*\d)\S{4,}"
                 r"|\bbearer\s+(?=\S*\d)\S{12,}|://[^\s/:@]+:[^\s/@]+@", re.I), "a credential"),
 ]
 STOP = set(["a", "an", "and", "are", "as", "at", "be", "but", "by", "can", "cannot", "did", "do", "does", "for", "from", "get", "getting", "had", "has", "have", "how", "i", "in", "is", "it", "its", "me", "my", "no", "not", "of", "on", "or", "our", "so", "that", "the", "their", "them", "there", "they", "this", "to", "us", "was", "we", "were", "what", "when", "where", "which", "why", "will", "with", "you", "your"])
 NO_FIX_WEIGHT, SAME_TENANT_WEIGHT = 0.5, 1.5
+MANY_TICKETS = 0.05                 # added per doubling of an issue's tickets; from 0.08 up, one-ticket issues were found less often
 SAME_ISSUE = 0.5                    # share of title words two issues must have in common to be offered as the same
 
 
@@ -282,7 +285,7 @@ def _matches(db: Session, words: list[str], limit: int) -> list[tuple[str, float
 def search(db: Session, query: str, module: str = "", sub_module: str = "", tenant: str = "", limit: int = 5,
            include_unconfirmed: bool = False) -> list[dict[str, Any]]:
     """Issues like this one, with their fixes. An issue nobody has solved ranks well below a similar solved one, and one
-    seen at the same tenant ranks higher; neither is hidden."""
+    seen at the same tenant or in many tickets ranks higher; nothing is hidden."""
     words = _words(query)[:25]
     if not words:
         return []
@@ -298,7 +301,8 @@ def search(db: Session, query: str, module: str = "", sub_module: str = "", tena
         d["sameTenant"] = bool(tenant) and any(e["tenant"] == tenant for e in tickets)
         have = json.dumps(d, ensure_ascii=False).lower()     # Postgres does not weigh rare words, so count those found
         found = sum(w.lower() in have for w in words) / len(words)
-        score = scores[n.slug] * found * (1 if d["solutions"] else NO_FIX_WEIGHT) * (SAME_TENANT_WEIGHT if d["sameTenant"] else 1)
+        score = scores[n.slug] * found * (1 + MANY_TICKETS * math.log2(1 + len({e["ticket"] for e in tickets})))
+        score *= (1 if d["solutions"] else NO_FIX_WEIGHT) * (SAME_TENANT_WEIGHT if d["sameTenant"] else 1)
         ranked.append((score, d))
     ranked.sort(key=lambda x: -x[0])
     return [d for _, d in ranked[:max(1, min(limit, 10))]]
