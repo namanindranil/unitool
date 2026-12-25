@@ -126,10 +126,14 @@ A graph of notes (code components, tables, settings, flows, tickets, incidents, 
 | Anything | Rejected if it looks like personal data, credentials or money figures |
 
 - **Help sites:** "Import help sites" loads every article from the [Unicommerce Support Portal](https://support.unicommerce.com/) (through its WordPress API) and every page of the [API documentation](https://documentation.unicommerce.com/docs/using-the-document.html) (through its page data) as `doc` notes, with categories, full-text search and source links. Re-running it updates pages in place. You can also run it from the command line: `cd api && .venv/bin/python -m platform_api.docsites`.
+- **On-call graph (`uniware-oncall`):** past Kapture tickets as module > sub-module > issue > solution, with ticket ids as the evidence under each solution. It is kept apart: nothing links it to the notes above, and `kb_search` and `kb_get` never return it.
+  - Only tools with `oncall_graph: read` or `readwrite` in their manifest can use it, through `oncall_search`, `oncall_get` and `oncall_save`. The setting is checked on the server for every call.
+  - A save must cite a ticket the same chat read, uses the fixed module list in `api/platform_api/oncall_graph.py`, is rejected if it holds personal data, amounts or credentials, and waits for the user's Save card.
+  - Load formatted tickets (one JSON issue per line) with `cd api && .venv/bin/python -m platform_api.oncall_graph <file> --check`, then again without `--check`. Loading again updates in place. Never commit the file: this repository is no place for ticket text.
 - **Upkeep:**
   - "Re-check code facts" marks facts stale when their cited code changes.
   - "Import seed docs" loads the sonic lessons log, the on-call RCA docs and the domain map.
-- **Export:** an Obsidian vault (markdown with `[[links]]`), GraphML or JSON.
+- **Export:** an Obsidian vault (markdown with `[[links]]`, without the on-call graph), GraphML or JSON.
 
 ## Quick start (local pilot)
 

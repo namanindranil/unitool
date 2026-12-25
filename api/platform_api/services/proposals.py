@@ -1,7 +1,8 @@
 """Drafts a run proposes, which only the chat's owner can approve:
 - jira_comment: posted under their own Jira account;
 - git_push: the chat's branch pushed through this machine's git login, exactly the commit shown, never forced;
-- kb_fact: a fact only the user stated in the chat, saved to the knowledge base as stated by them."""
+- kb_fact: a fact only the user stated in the chat, saved to the knowledge base as stated by them;
+- oncall_save: a ticket's fix, saved to the uniware-oncall graph."""
 from __future__ import annotations
 
 import json
@@ -44,6 +45,8 @@ def approve(db: Session, s: Settings, vault: Vault, tools: dict[str, Tool], user
         return _push(db, s, user, p, conv)
     if p.kind == "kb_fact":
         return _save_fact(db, user, p, conv)
+    if p.kind == "oncall_save":
+        return _save_oncall(db, user, p, conv, tools[conv.skill_id])
     cred = db.get(JiraCredential, user.id)
     if cred is None:
         raise HTTPException(412, "Connect your Jira account first (Connections page)")
@@ -109,6 +112,23 @@ def _save_fact(db: Session, user: User, p: Proposal, conv: Conversation) -> dict
     _decided(db, p, "posted", {"note": res["note"], "message": res["message"]})
     audit(db, "kb_saved", user_id=user.id, skill_id=conv.skill_id, target=res["note"], outcome=res["status"],
           source="user", proposal=p.id)
+    db.commit()
+    return proposal_out(p)
+
+
+def _save_oncall(db: Session, user: User, p: Proposal, conv: Conversation, tool: Tool) -> dict[str, Any]:
+    from platform_api import knowledge, oncall_graph
+    if tool.oncall_graph != "readwrite":
+        raise HTTPException(403, f"{tool.name} may no longer save to the on-call graph")
+    ctx = knowledge.RunCtx(run_id=p.run_id, user_id=user.id, conversation_id=conv.id, skill_id=conv.skill_id)
+    try:
+        res = oncall_graph.save(db, ctx, **json.loads(p.body))
+    except knowledge.KbReject as exc:
+        db.rollback()
+        raise HTTPException(422, f"Not saved: {exc}") from exc
+    _decided(db, p, "posted", res)
+    audit(db, "oncall_saved", user_id=user.id, skill_id=conv.skill_id, target=res["issue"], outcome="saved",
+          source=p.target, proposal=p.id)
     db.commit()
     return proposal_out(p)
 

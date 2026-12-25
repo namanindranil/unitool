@@ -426,6 +426,7 @@ function FileCard({ cid, name, size, compact }: { cid: string; name: string; siz
 function ProposalCard({ p, me, onChanged }: { p: Proposal; me: Me; onChanged: () => void }) {
   if (p.kind === "git_push") return <PushCard p={p} onChanged={onChanged} />;
   if (p.kind === "kb_fact") return <FactCard p={p} onChanged={onChanged} />;
+  if (p.kind === "oncall_save") return <OncallCard p={p} onChanged={onChanged} />;
   return <JiraCard p={p} me={me} onChanged={onChanged} />;
 }
 
@@ -490,6 +491,37 @@ function FactCard({ p, onChanged }: { p: Proposal; onChanged: () => void }) {
       <div className="approval-body">
         <p className="strong">{what}</p>
         <span className="muted small">You told the chat this; no ticket or code states it. It is saved as stated by you, and every chat will see it.</span>
+        {error && <div className="note note-danger">{error}</div>}
+        <div className="approval-actions">
+          <button className="btn btn-text" disabled={busy} onClick={discard}>Don't save</button>
+          <button className="btn btn-primary" disabled={busy} onClick={approve}>{busy ? <Spinner /> : null} Save</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+/** A ticket's fix, to save to the on-call graph. */
+function OncallCard({ p, onChanged }: { p: Proposal; onChanged: () => void }) {
+  const { busy, error, approve, discard } = useDecide(p, onChanged);
+  let f: { issue?: string; module?: string; sub_module?: string; cause?: string; steps?: string; ticket_status?: string; issue_id?: string; solution_id?: string } = {};
+  try { f = JSON.parse(p.body); } catch { /* shown as text */ }
+  if (p.status === "posted") return <div className="note note-success" role="status"><Check color="#336918" /><span>Fix from {p.target} saved to past issues: {p.result?.title}</span></div>;
+  if (p.status === "discarded") return <div className="note note-grey" role="status">Fix from {p.target} not saved.</div>;
+  const complete = (f.ticket_status ?? "").trim().toLowerCase() === "complete";
+  const adds = f.solution_id ? `Adds this ticket to fix ${f.solution_id} of ${f.issue_id}; that fix's text stays as it is.` : f.issue_id ? `Adds a new fix to ${f.issue_id}.` : "Starts a new issue.";
+  return (
+    <section className="approval" aria-label={`Save the fix from ${p.target}`}>
+      <div className="approval-head">
+        <Shield color="#946500" />
+        <span className="strong">Save the fix from {p.target}?</span>
+        <span className="muted small">{f.module} › {f.sub_module}</span>
+      </div>
+      <div className="approval-body">
+        <p className="strong">{f.issue}</p>
+        {f.cause && <p><span className="strong">Cause:</span> {f.cause}</p>}
+        <pre className="approval-preview">{f.steps ?? p.body}</pre>
+        <span className="muted small">{adds} Everyone who can use this tool can find it.{complete ? "" : " The ticket is not Complete yet, so it stays out of normal searches until it is."}</span>
         {error && <div className="note note-danger">{error}</div>}
         <div className="approval-actions">
           <button className="btn btn-text" disabled={busy} onClick={discard}>Don't save</button>

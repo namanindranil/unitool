@@ -29,7 +29,7 @@ export type RunT = {
 };
 export type Proposal = {
   id: string; runId: string; kind: string; target: string; body: string; status: string;
-  result: { commentId?: string; url?: string; error?: string; branch?: string; sha?: string; repo?: string;
+  result: { commentId?: string; title?: string; url?: string; error?: string; branch?: string; sha?: string; repo?: string;
     note?: string; message?: string }; createdAt: string;
 };
 export type MessageT = { id: number; role: "user" | "assistant"; content: string; runId: string | null; at: string };
