@@ -56,6 +56,12 @@ def describe(name: str, ti: dict, repo_paths: dict[str, str]) -> tuple[str, str]
         return "knowledge", "Opened note " + _short(ti.get("title", ""), 60)
     if name == "mcp__platform__kb_propose":
         return "knowledge", "Saved to the knowledge base: " + _short(ti.get("note_title", ""), 60)
+    if name == "mcp__platform__oncall_search":
+        return "knowledge", "Looked for similar past tickets: " + _short(ti.get("query", ""), 60)
+    if name == "mcp__platform__oncall_get":
+        return "knowledge", "Opened past issue " + _short(ti.get("issue_id", ""), 60)
+    if name == "mcp__platform__oncall_save":
+        return "knowledge", f"Asked to save the fix from {ti.get('ticket_id', '')}"
     if name == "mcp__platform__propose_jira_comment":
         return "drafting", f"Drafted a comment on {ti.get('issue_key', '')} for your approval"
     if name.startswith("mcp__mysql-agent__"):

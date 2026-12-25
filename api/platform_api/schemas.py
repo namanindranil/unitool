@@ -199,6 +199,36 @@ class KbProposeIn(BaseModel):
     server: str = Field(default="", max_length=100)
 
 
+class OncallSearchIn(BaseModel):
+    query: str = Field(max_length=2000)
+    module: str = Field(default="", max_length=60)
+    sub_module: str = Field(default="", max_length=60)
+    tenant: str = Field(default="", max_length=100)
+    limit: int = 5
+    include_unconfirmed: bool = False
+
+
+class OncallGetIn(BaseModel):
+    issue_id: str = Field(max_length=20)
+
+
+class OncallSaveIn(BaseModel):
+    ticket_id: str = Field(max_length=20)
+    module: str = Field(max_length=60)
+    sub_module: str = Field(max_length=60)
+    issue: str = Field(max_length=200)
+    steps: str = Field(max_length=4000)
+    symptoms: str = Field(default="", max_length=2000)
+    cause: str = Field(default="", max_length=2000)
+    who: str = Field(default="", max_length=200)
+    tenant: str = Field(default="", max_length=100)
+    ticket_date: str = Field(default="", max_length=30)
+    ticket_status: str = Field(default="", max_length=40)
+    issue_id: str = Field(default="", max_length=20)
+    solution_id: str = Field(default="", max_length=20)
+    force_new: bool = False
+
+
 class KbNotePatch(BaseModel):
     summary: str | None = Field(default=None, max_length=5000)
     archived: bool | None = None

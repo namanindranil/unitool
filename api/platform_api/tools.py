@@ -57,6 +57,7 @@ class Tool:
     recommended_model: str = ""
     everyone: bool = False          # available to every signed-in user
     knowledge: str = "readwrite"    # readwrite | read | none
+    oncall_graph: str = "none"      # the uniware-oncall graph of past tickets: none | read | readwrite
     code_changes: bool = False      # may branch, edit, commit and (with approval) push in its own working copy
     # From the database (phase 2): ownership, Claude access, models, caps and the version that runs
     owner_team_id: int = 0
@@ -106,6 +107,13 @@ class Tool:
                 "version": self.version, "kind": self.kind}
 
 
+def oncall_access(m: dict) -> str:
+    level = m.get("oncall_graph", "none")
+    if level not in ("none", "read", "readwrite"):
+        raise ValueError(f"oncall_graph must be none, read or readwrite, not {level!r}")
+    return level
+
+
 def _skills_from(m: dict, s: Settings) -> tuple[tuple[SkillRef, ...], Path]:
     if m.get("skills"):
         refs = tuple(SkillRef(name=x["name"], dir=Path(subst(x["path"], s))) for x in m["skills"])
@@ -137,6 +145,6 @@ def load_tools(s: Settings) -> dict[str, Tool]:
             model=m.get("model", s.model), effort=m.get("effort", "medium"),
             recommended_model=m.get("recommended_model", m.get("model", s.model)),
             everyone=bool(m.get("everyone", False)), knowledge=m.get("knowledge", "readwrite"),
-            code_changes=bool(m.get("code_changes", False)),
+            code_changes=bool(m.get("code_changes", False)), oncall_graph=oncall_access(m),
         )
     return out

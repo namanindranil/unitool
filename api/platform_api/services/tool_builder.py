@@ -270,6 +270,8 @@ def problems(db: Session, row: ToolRow, draft: ToolVersion, actor: User) -> list
             out.append(f"The {c} connector is not approved for {row.owner_team.name} yet.")
     if m.get("knowledge") == "readwrite" and not actor.is_super_admin:
         out.append("Saving to the knowledge base needs a super admin to publish.")
+    if m.get("oncall_graph") == "readwrite" and not actor.is_super_admin:
+        out.append("Saving to the on-call graph needs a super admin to publish.")
     return out
 
 

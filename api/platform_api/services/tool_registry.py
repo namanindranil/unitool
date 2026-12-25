@@ -24,7 +24,7 @@ from sqlalchemy.orm import Session
 from platform_api import policy
 from platform_api.config import Settings
 from platform_api.db import ToolRow, ToolVersion
-from platform_api.tools import SkillRef, Tool
+from platform_api.tools import SkillRef, Tool, oncall_access
 
 log = logging.getLogger("platform.tools")
 
@@ -78,6 +78,7 @@ def to_tool(s: Settings, row: ToolRow, version: ToolVersion) -> Tool:
         starter_prompts=tuple(m.get("starter_prompts", [])), model=row.default_model,
         effort=m.get("effort", "medium"), recommended_model=m.get("recommended_model", row.default_model),
         everyone=row.everyone, knowledge=m.get("knowledge", "read"), code_changes=bool(m.get("code_changes", False)),
+        oncall_graph=oncall_access(m),
         owner_team_id=row.owner_team_id, owner_team=row.owner_team.name if row.owner_team else "",
         status=row.status, claude_mode=row.claude_mode, has_key=bool(row.claude_key_enc),
         allowed_models=tuple(row.allowed_models or ()), per_user_cap=row.per_user_monthly_cap,

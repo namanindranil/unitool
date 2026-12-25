@@ -240,6 +240,40 @@ def git_request_push(repo: str) -> str:
     return _git("request-push", repo=repo)
 
 
+# ---------- the uniware-oncall graph (allowed only for tools with oncall_graph) ----------
+
+@mcp.tool()
+def oncall_search(query: str, module: str = "", sub_module: str = "", tenant: str = "", limit: int = 5,
+                  include_unconfirmed: bool = False) -> str:
+    """Find similar issues from past Kapture tickets, with their causes, fixes and the tickets behind them. query: the
+    symptom and any exact error text. tenant: ranks issues seen at that tenant higher; others still show. Issues with no
+    known fix rank lower. Results are as of the last sync: read a ticket in Kapture before relying on it."""
+    return _internal("/internal/oncall/search", {"query": query[:2000], "module": module, "sub_module": sub_module,
+                                                 "tenant": tenant, "limit": max(1, min(limit, 10)),
+                                                 "include_unconfirmed": include_unconfirmed})
+
+
+@mcp.tool()
+def oncall_get(issue_id: str) -> str:
+    """Open one past issue in full, with every fix and ticket. issue_id: OCI-<n>, or a solution's OCS-<n>."""
+    return _internal("/internal/oncall/get", {"issue_id": issue_id})
+
+
+@mcp.tool()
+def oncall_save(ticket_id: str, module: str, sub_module: str, issue: str, steps: str, symptoms: str = "",
+                cause: str = "", who: str = "", tenant: str = "", ticket_date: str = "", ticket_status: str = "",
+                issue_id: str = "", solution_id: str = "", force_new: bool = False) -> str:
+    """Ask the user to save how a Kapture ticket was fixed, so similar tickets can find it. Read the ticket in this chat
+    first. issue: a short general title, with no tenant or person. issue_id: add to an issue oncall_search returned;
+    with solution_id too, add this ticket to that fix. If similar issues come back, call again with one of their ids, or
+    with force_new=true when none is the same problem. ticket_status: exactly as Kapture shows it; until it is Complete
+    the fix stays out of normal searches. Leave out names, contact details, amounts and credentials."""
+    return _internal("/internal/oncall/save", {
+        "ticket_id": ticket_id.strip(), "module": module, "sub_module": sub_module, "issue": issue, "steps": steps,
+        "symptoms": symptoms, "cause": cause, "who": who, "tenant": tenant, "ticket_date": ticket_date,
+        "ticket_status": ticket_status, "issue_id": issue_id, "solution_id": solution_id, "force_new": force_new})
+
+
 # ---------- the tool builder's draft tools (allowed only in builder chats) ----------
 
 @mcp.tool()

@@ -37,6 +37,7 @@ SENSITIVE = [
     (re.compile(r"\b(password|passwd|secret|api[_ -]?key|bearer|token\s*[:=])", re.I), "a credential"),
 ]
 MAX_FACT = 600
+IN_MAIN_GRAPH = KbNote.slug.not_like("oncall/%")       # the uniware-oncall graph stays apart: see oncall_graph.py
 
 
 class KbReject(ValueError):
@@ -68,7 +69,7 @@ def slugify(note_type: str, title: str) -> str:
 
 def get_note(db: Session, title_or_slug: str) -> KbNote | None:
     t = title_or_slug.strip()
-    return db.scalar(select(KbNote).where(or_(KbNote.slug == t, KbNote.title.ilike(t)), KbNote.archived == False))  # noqa: E712
+    return db.scalar(select(KbNote).where(or_(KbNote.slug == t, KbNote.title.ilike(t)), IN_MAIN_GRAPH, KbNote.archived == False))  # noqa: E712
 
 
 def upsert_note(db: Session, note_type: str, title: str, summary: str = "", body: str = "") -> KbNote:
@@ -305,10 +306,15 @@ def reindex_all(db: Session) -> int:
 
 
 def index_note(db: Session, note: KbNote) -> None:
+    if note.type.startswith("oncall_") and note.type != "oncall_issue":
+        return                                          # found through their issue
     facts = " ".join(f.text + " " + f.source_ref + " " + f.anchor for f in db.scalars(
         select(KbFact).where(KbFact.note_id == note.id, KbFact.status.in_(["active", "stale"]))))
     params = {"s": note.slug, "t": note.title,
               "c": f"{note.summary} {note.body[:40000 if note.type == 'doc' else 4000]} {facts}"}
+    if note.type == "oncall_issue":
+        from platform_api import oncall_graph
+        params["c"] = oncall_graph.index_text(db, note)
     if _is_sqlite(db):
         db.execute(text("DELETE FROM kb_fts WHERE slug = :s"), {"s": note.slug})
         db.execute(text("INSERT INTO kb_fts(slug, title, content) VALUES (:s, :t, :c)"), params)
@@ -321,6 +327,7 @@ def index_note(db: Session, note: KbNote) -> None:
 # five times the body (B), as bm25(0, 5, 1) does on SQLite.
 # Any word matches: websearch_to_tsquery reads "a or b or c" and never fails on odd input.
 _PG_SEARCH = ("SELECT slug FROM kb_search, websearch_to_tsquery('simple', :q) AS q WHERE tsv @@ q "
+              "AND slug NOT LIKE 'oncall/%' "
               "ORDER BY ts_rank('{0.1, 0.2, 0.2, 1.0}'::float4[], tsv, q) DESC LIMIT :n")
 # Every word as a prefix, all required, with a highlighted snippet.
 _PG_ADMIN_SEARCH = ("SELECT slug, ts_headline('simple', content, q, :opts) FROM kb_search, "
@@ -334,8 +341,8 @@ def search(db: Session, query: str, limit: int = 5, types: list[str] | None = No
         return []
     if _is_sqlite(db):
         match = " OR ".join('"' + w.replace('"', "") + '"' for w in words)
-        rows = db.execute(text("SELECT slug FROM kb_fts WHERE kb_fts MATCH :m ORDER BY bm25(kb_fts, 0, 5.0, 1.0) "
-                               "LIMIT :n"), {"m": match, "n": limit * 3}).all()
+        rows = db.execute(text("SELECT slug FROM kb_fts WHERE kb_fts MATCH :m AND slug NOT LIKE 'oncall/%' "
+                               "ORDER BY bm25(kb_fts, 0, 5.0, 1.0) LIMIT :n"), {"m": match, "n": limit * 3}).all()
         slugs = [r[0] for r in rows]
         notes = {n.slug: n for n in db.scalars(select(KbNote).where(KbNote.slug.in_(slugs), KbNote.archived == False))}  # noqa: E712
         out = [notes[s] for s in slugs if s in notes]
@@ -472,7 +479,8 @@ def note_markdown(db: Session, n: KbNote) -> str:
 
 
 def export_vault(db: Session) -> bytes:
-    notes = db.scalars(select(KbNote).where(KbNote.archived == False)).all()  # noqa: E712
+    """The main graph only: a vault names files by title, and on-call titles repeat (every module has an "Other")."""
+    notes = db.scalars(select(KbNote).where(IN_MAIN_GRAPH, KbNote.archived == False)).all()  # noqa: E712
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         index = ["# Unitool knowledge", ""]

@@ -12,17 +12,20 @@ export const GROUP_COLORS: Record<string, string> = {
   code_component: "#5d3c8c", table: "#1f87c2", setting: "#946500", flow: "#8a5fa8", lesson: "#c89211",
   ticket: "#336918", incident_pattern: "#b71c1c", tenant: "#0b6e6e", server: "#424242", domain: "#4a2674",
   runbook: "#84a436", topic: "#8d8d8d", doc_support: "#1f6fc5", doc_api: "#c2185b", doc: "#1f6fc5",
+  oncall: "#7a3b00", oncall_issue: "#d2601a", oncall_solution: "#2e7d6b",
 };
 export const GROUP_LABEL: Record<string, string> = {
   code_component: "Code", table: "Table", setting: "Setting", flow: "Flow", lesson: "Lesson", ticket: "Ticket",
   incident_pattern: "Incident", tenant: "Tenant", server: "Server", domain: "Module", runbook: "Runbook", topic: "Topic",
   doc_support: "Support articles", doc_api: "API docs", doc: "Doc",
+  oncall: "On-call modules", oncall_issue: "On-call issues", oncall_solution: "On-call fixes",
 };
-/** Help-site pages (~1,100) are hidden until switched on. */
-export const DEFAULT_HIDDEN = ["doc_support", "doc_api"];
+/** Help-site pages (~1,100) and the uniware-oncall graph (thousands of issues) are hidden until switched on. */
+export const DEFAULT_HIDDEN = ["doc_support", "doc_api", "oncall", "oncall_issue", "oncall_solution"];
 
-/** Display group: splits "doc" notes into support-portal articles and API documentation pages. */
+/** Display group: splits "doc" notes into support-portal articles and API pages; joins the on-call root and modules. */
 export function groupOf(n: { type: string; slug: string }): string {
+  if (["oncall_root", "oncall_module", "oncall_submodule"].includes(n.type)) return "oncall";
   if (n.type !== "doc") return n.type;
   return n.slug.startsWith("doc/apidocs/") ? "doc_api" : "doc_support";
 }

@@ -29,6 +29,7 @@ from platform_api.routers import (
     internal,
     internal_builder,
     internal_git,
+    internal_oncall,
     me,
     proposals,
     teams,
@@ -106,6 +107,6 @@ async def unhandled_error(request: Request, exc: Exception) -> JSONResponse:
 
 for module in (health, auth, me, conversations, proposals, connections, admin_users, teams, admin_reports,
                admin_tools, tools_router, connectors_admin, admin_knowledge, internal,
-               internal_builder, internal_git):
+               internal_builder, internal_git, internal_oncall):
     app.include_router(module.router)
 web.mount(app, S)          # last: its catch-all route serves the web app for every other path

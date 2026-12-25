@@ -43,6 +43,8 @@ KB_SEARCH, KB_GET, KB_PROPOSE = "mcp__platform__kb_search", "mcp__platform__kb_g
 CODE_SEARCH = ["mcp__platform__search_code", "mcp__platform__list_files"]   # read-only, inside the run's folders
 GIT_TOOLS = [f"mcp__platform__git_{op}" for op in ("start_branch", "switch_branch", "status", "diff", "commit",
                                                    "request_push")]
+ONCALL_READ = ["mcp__platform__oncall_search", "mcp__platform__oncall_get"]
+ONCALL_SAVE = "mcp__platform__oncall_save"
 BUILDER_TOOLS = ["mcp__platform__draft_get", "mcp__platform__draft_write_file", "mcp__platform__draft_delete_file",
                  "mcp__platform__draft_update"]
 
@@ -308,6 +310,9 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp
         allowed += BUILDER_TOOLS
     else:
         disallowed += BUILDER_TOOLS
+    oncall = getattr(skill, "oncall_graph", "none")
+    allowed += (ONCALL_READ if oncall != "none" else []) + ([ONCALL_SAVE] if oncall == "readwrite" else [])
+    disallowed += (ONCALL_READ if oncall == "none" else []) + ([ONCALL_SAVE] if oncall != "readwrite" else [])
     if getattr(skill, "code_changes", False):          # its own working copy only: ./code/<repo>
         allowed += GIT_TOOLS + ["Edit(./code/**)", "Write(./code/**)"]
     else:
