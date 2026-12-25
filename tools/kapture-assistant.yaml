@@ -1,0 +1,27 @@
+# Tool = MCP servers + one or more skills.
+id: kapture-assistant
+name: Kapture Assistant
+mark: KA
+description: Paste a Kapture ticket to see what went wrong, how similar past tickets were solved, and what the logs show. For client managers and operations.
+skills:
+  - name: kapture-assistant
+    path: ${PLAYBOOKS_DIR}/kapture-assistant
+model: claude-sonnet-5-5
+recommended_model: claude-sonnet-5-5   # judging which past ticket is the same problem, and explaining logs
+effort: medium
+repos: []
+mcp_servers: [unitrail, kapture]       # kapture: each user's own login, from the Connections page
+mcp_tools:
+  - mcp__kapture__kapture_get_ticket
+  - mcp__kapture__kapture_get_notes
+  - mcp__kapture__kapture_status
+  - mcp__unitrail__unitrail_query_logs # guard.py: one named tenant per search
+  - mcp__unitrail__unitrail_status
+atlassian_read: false
+knowledge: read                        # the main knowledge base: search only
+oncall_graph: readwrite                # past tickets and their fixes; every save waits for the user's Save card
+attachments: false
+proposals: []
+starter_prompts:
+  - Look up UC123321
+  - Has a similar picklist issue been solved before?

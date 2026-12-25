@@ -29,7 +29,7 @@ def test_owning_team_admins_change_a_tools_settings(client_for, env):
     _put_in(boss, product_lead, _team(boss, "Product")["id"], "team_admin")
     _put_in(boss, eng, _team(boss, "Tech")["id"])
     managed = {t["id"] for t in tech_lead.get("/api/tools/managed").json()["tools"]}
-    assert managed == {"oncall", "qna"}                                  # Tech owns these; Product owns sonic
+    assert managed == {"oncall", "qna", "kapture-assistant"}                                  # Tech owns these; Product owns sonic
     assert {t["id"] for t in product_lead.get("/api/tools/managed").json()["tools"]} == {"sonic"}
     assert eng.get("/api/tools/managed").json()["tools"] == []
     try:

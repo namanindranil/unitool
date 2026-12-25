@@ -16,6 +16,7 @@ def test_import_follows_the_launch_plan(app):
         assert rows["qna"].everyone and rows["qna"].claude_mode == "org_key"
         assert rows["sonic"].claude_mode == rows["oncall"].claude_mode == "user_login"
         assert all(rows[i].per_user_monthly_cap == 5 and rows[i].tool_monthly_cap == 40 for i in ("qna", "sonic", "oncall"))
+        assert not rows["kapture-assistant"].everyone and not any(t == "kapture-assistant" for _, t in grants)
         v = db.get(ToolVersion, rows["oncall"].current_version_id)
         assert v.number == 1 and v.published_at is not None
         assert "debug-oncall/SKILL.md" in v.files and "production-server-debug/SKILL.md" in v.files

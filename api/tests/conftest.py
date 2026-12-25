@@ -28,6 +28,8 @@ def env(tmp_path_factory):
     (playbooks / "sonic" / "SKILL.md").write_text("# sonic test playbook\n")
     (playbooks / "qna").mkdir(parents=True)
     (playbooks / "qna" / "SKILL.md").write_text("# qna test playbook\n")
+    (playbooks / "kapture-assistant").mkdir(parents=True)
+    (playbooks / "kapture-assistant" / "SKILL.md").write_text("# kapture assistant test playbook\n")
     oncall = playbooks / "oncall"
     (oncall / "debug-oncall").mkdir(parents=True)
     (oncall / "debug-oncall" / "SKILL.md").write_text("# oncall test playbook\n")

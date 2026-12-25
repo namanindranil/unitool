@@ -4,7 +4,7 @@ Safety model (same as the Slack bot, generalised per skill):
 - `--permission-mode dontAsk` + an allow-list from the skill manifest: anything else is refused.
 - Writes only inside the conversation's ./out folder. No direct Jira writes: comments are proposals the user approves.
 - Bash only for the Jira attachment download and the converter (and only if the skill needs attachments).
-- A guard hook keeps mysql-agent read-only and on catalog servers.
+- A guard hook keeps mysql-agent read-only and on catalog servers, and each log search on one named tenant.
 """
 from __future__ import annotations
 
@@ -282,6 +282,7 @@ def hooks(s: Settings, layout: RunLayout | None = None) -> str:
         {"matcher": "Bash", "hooks": [{"type": "command", "command": f"{guard} bash"}]},
         {"matcher": "mcp__mysql-agent__execute_query", "hooks": [{"type": "command", "command": f"{guard} mysql_query"}]},
         {"matcher": "mcp__mysql-agent__connect_mysql", "hooks": [{"type": "command", "command": f"{guard} mysql_connect"}]},
+        {"matcher": "mcp__unitrail__unitrail_query_logs", "hooks": [{"type": "command", "command": f"{guard} unitrail_query"}]},
     ]}})
 
 

@@ -8,6 +8,7 @@ team, grants, caps and a Claude access mode, as decided for the launch:
 | Info Lookup     | Tech    | everyone            | org key (set by admin) |
 | CR solutioning  | Product | Product and Tech    | each user's own login |
 | On-call debug   | Tech    | Tech                | each user's own login |
+| Kapture Assistant | Tech  | super admins, until granted | each user's own login |
 
 Caps: $5 per person and $40 per tool, per month. Other tools found in tools/*.yaml go to Tech with an org key.
 
@@ -51,6 +52,7 @@ LAUNCH_PLAN: dict[str, dict[str, Any]] = {
     "qna": {"owner": "Tech", "grants": [], "mode": "org_key"},
     "sonic": {"owner": "Product", "grants": ["Product", "Tech"], "mode": "user_login"},
     "oncall": {"owner": "Tech", "grants": ["Tech"], "mode": "user_login"},
+    "kapture-assistant": {"owner": "Tech", "grants": [], "mode": "user_login"},
 }
 TEAM_DESCRIPTIONS = {"Tech": "Engineering and platform.", "Product": "Product management."}
 

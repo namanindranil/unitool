@@ -194,6 +194,29 @@ def test_guard_mysql_connect(ti, ok):
     assert (guard("mysql_connect", ti) is None) == ok
 
 
+@pytest.mark.parametrize("ti,ok", [
+    ({"tenant": "acme", "hours": 6, "search": "SO-1"}, True),
+    ({"tenant": "acme", "server": "ecloud1", "pod_name": "ecloud1-api-0", "filename": "acme.log"}, True),
+    ({"tenant": "acme", "query": '{pod_name=~"e.*", filename="acme.log"} |= `SO-1` | json | took > 5'}, True),
+    ({"tenant": "acme", "query": 'sum(count_over_time({filename=`acme.log`} |~ "a{2}" [1h]))'}, True),
+    ({"hours": 6, "search": "SO-1"}, False),
+    ({"query": '{filename="acme.log"}'}, False),
+    ({"tenant": ".*"}, False),
+    ({"tenant": "acme", "filename": "other.log", "datasource": "clouds"}, False),
+    ({"tenant": "acme", "query": '{filename="other.log"}'}, False),
+    ({"tenant": "acme", "query": '{filename=~"acme.log|.*"}'}, False),
+    ({"tenant": "acme", "query": '{filename!="acme.log"}'}, False),
+    ({"tenant": "acme", "query": '{filename=~".+"} |= `filename="acme.log"`'}, False),
+    ({"tenant": "acme", "query": '{pod_name=~".+" #, filename="acme.log"\n}'}, False),
+    ({"tenant": "acme", "query": '{pod_name="<0>", filename=<0>}'}, False),
+    ({"tenant": "acme", "query": 'count_over_time({filename="acme.log"}[1h]) or count_over_time({filename="b.log"}[1h])'}, False),
+    ({"tenant": "acme", "search": "x` or `y"}, False),
+    ({"tenant": "acme", "pod_name": 'x"} or {a="b'}, False),
+])
+def test_guard_log_search_stays_on_one_named_tenant(ti, ok):
+    assert (guard("unitrail_query", ti) is None) == ok
+
+
 # ---------- markdown -> Jira wiki ----------
 
 def test_md_to_wiki():
@@ -381,3 +404,39 @@ def test_isolated_runs_load_only_the_tools_mcp_servers(app, env):
     cmd = runner.command(tool, s, "p", env / "sys.md", env / "mcp.json", [], None, strict_mcp=True)
     assert "--strict-mcp-config" in cmd
     assert "--strict-mcp-config" not in runner.command(tool, s, "p", env / "sys.md", env / "mcp.json", [], None)
+
+
+def test_the_log_search_rule_only_adds_a_refusal(app):
+    """An accepted search gets no answer from the guard, so the tool's own allow-list still decides."""
+    from platform_api.config import get_settings
+    from platform_api.runner import hooks
+    assert guard("unitrail_query", {"tenant": "acme"}) is None                    # silent, never "allow"
+    assert '"allow"' not in (API / "platform_api" / "guard.py").read_text()
+    wired = {h["matcher"] for h in json.loads(hooks(get_settings()))["hooks"]["PreToolUse"]}
+    assert wired == {"Bash", "mcp__mysql-agent__execute_query", "mcp__mysql-agent__connect_mysql",
+                     "mcp__unitrail__unitrail_query_logs"}
+
+
+def test_kapture_assistant_gets_only_the_tools_it_needs(client_for):
+    from pathlib import Path
+
+    from platform_api import runner
+    from platform_api.config import get_settings
+    from platform_api.main import app as api
+    from platform_api.policy import allowed_tool_ids
+    from tests.conftest import current_tools
+    tools = current_tools(api)
+    cmd = runner.command(tools["kapture-assistant"], get_settings(), "q", Path("/s"), Path("/m"), [], None)
+    allowed = set(cmd[cmd.index("--allowedTools") + 1].split(","))
+    blocked = set(cmd[cmd.index("--disallowedTools") + 1].split(","))
+    assert {"mcp__kapture__kapture_get_notes", "mcp__unitrail__unitrail_query_logs", "mcp__platform__oncall_search",
+            "mcp__platform__oncall_save", "mcp__platform__kb_search"} <= allowed
+    assert {"Bash", "mcp__platform__kb_propose"} <= blocked
+    assert not any("mysql" in t or "tlassian" in t or "jira" in t for t in allowed)
+    assert allowed_tool_ids(_user("member"), tools) == ["qna"]
+    assert "kapture-assistant" in allowed_tool_ids(_user("super_admin"), tools)
+
+
+def _user(role):
+    from types import SimpleNamespace
+    return SimpleNamespace(is_super_admin=role == "super_admin", team=None, extra_skills=[])

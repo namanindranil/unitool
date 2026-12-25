@@ -2,12 +2,13 @@
 
 Unitool is an internal Unicommerce web app for running Uniware tools from a chat. People sign in with Google, chat the way they would in claude.ai, and see only the tools their role allows.
 
-A **tool** is one or more **skills** (playbooks) plus the **MCP servers** and connections they need. Three tools ship today:
+A **tool** is one or more **skills** (playbooks) plus the **MCP servers** and connections they need. Four tools ship today:
 
 | Tool | Skills | What it does | Connections |
 |---|---|---|---|
 | **CR solutioning** | sonic | Classifies a Jira Client Request, asks for what is missing, and solutions it into a doc and a status comment | Jira, MySQL replicas, Uniware code |
 | **On-call debug** | debug-oncall, production-server-debug | Debugs a production issue from a Kapture ticket and drafts the reply or a Jira bug | Kapture, Unitrail logs, MySQL replicas, Uniware code |
+| **Kapture Assistant**, super admins only until it is granted | kapture-assistant | Reads a Kapture ticket, finds how similar past tickets were solved, checks the tenant's logs and explains the incident in plain language | Kapture, Unitrail logs, the on-call graph (read and save), knowledge base (read) |
 | **Info Lookup** (QnA), open to everyone | qna | Answers questions about Uniware features, processes, APIs, past tickets and decisions, with sources; read only | Knowledge base (incl. the Support Portal and API docs), Confluence, Jira |
 
 **Recommended models**, which admins can change under **Admin → Tools**:
@@ -17,6 +18,7 @@ A **tool** is one or more **skills** (playbooks) plus the **MCP servers** and co
 | Info Lookup | Haiku 5.5 ($0.10 / $0.50 per M tokens) | Retrieval and summarising; the cheapest model answers well, at about 1/20 of Sonnet's price |
 | CR solutioning | Sonnet 5.5 ($2 / $10) | Code tracing, data checks and judgment across several sources. Opus 5.5 for the hardest CRs |
 | On-call debug | Sonnet 5.5 ($2 / $10) | Multi-source debugging: logs, replicas, code and tickets |
+| Kapture Assistant | Sonnet 5.5 ($2 / $10) | Judging which past ticket is the same problem, and explaining logs |
 
 Each chat turn runs headless [Claude Code](https://docs.claude.com/en/docs/claude-code) with the tool's skills as its playbook. The safety rules and access checks are enforced by the platform, not left to the model.
 
@@ -104,7 +106,7 @@ browser (React) ──POST message──> FastAPI ──queue──> worker thre
 | `--permission-mode dontAsk` + allow-list | A tool can only call the MCP tools listed in its manifest; everything else is refused |
 | File writes | Only inside the chat's `./out` folder |
 | Jira | No direct writes (comment, edit, transition, create are disallowed). Comments are drafts the user approves; they post under the user's account |
-| Guard hook (`api/platform_api/guard.py`) | Bash only for the Jira attachment download and the converter. MySQL: one read-only statement per call (`SELECT`/`WITH`/`EXPLAIN`/`SHOW`/`DESCRIBE`), connections by catalog `serverName` only, never `readOnly:false`, custom hosts or SSH settings |
+| Guard hook (`api/platform_api/guard.py`) | Bash only for the Jira attachment download and the converter. MySQL: one read-only statement per call (`SELECT`/`WITH`/`EXPLAIN`/`SHOW`/`DESCRIBE`), connections by catalog `serverName` only, never `readOnly:false`, custom hosts or SSH settings. Unitrail: each log search names one tenant and reads only that tenant's log |
 | Access | Every API call checks the user's role and tools; chats and files are visible only to their owner |
 | Credentials | Jira tokens and Kapture passwords are encrypted at rest (Fernet, `ENC_KEY`). The per-run MCP config that carries a Kapture login lives outside the agent's readable folders and is deleted when the run ends |
 | Audit | Runs, drafts, posts, guard blocks, knowledge saves and rejections, access changes |
@@ -363,7 +365,7 @@ unitool/
 │   │   ├── worker.py         run workers: claim, heartbeat, reaper, run one turn
 │   │   ├── worker_main.py    standalone worker process
 │   │   ├── runner.py         builds and runs the Claude command for a turn; run isolation
-│   │   ├── guard.py          PreToolUse hook (Bash and MySQL rules)
+│   │   ├── guard.py          PreToolUse hook (Bash, MySQL and log search rules)
 │   │   ├── knowledge.py      knowledge graph, save rules, search (SQLite FTS5 or Postgres), export
 │   │   ├── proposals_mcp.py  MCP tools for runs: propose_jira_comment, kb_search, kb_get, kb_propose
 │   │   ├── jira.py kapture.py docsites.py tools.py repos.py steps.py convert.py security.py db.py config.py
