@@ -3,7 +3,15 @@ from __future__ import annotations
 
 from pathlib import PurePath
 
-ATL = "mcp__claude_ai_Atlassian_MCP__"
+ATL = "mcp__claude_ai_Atlassian_MCP__"            # the claude.ai connector (older runs)
+ATL_PREFIXES = (ATL, "mcp__atlassian__")           # and Unitool's own read-only Atlassian server (every run now)
+
+
+def _atl_op(name: str) -> str | None:
+    for prefix in ATL_PREFIXES:
+        if name.startswith(prefix):
+            return name[len(prefix):]
+    return None
 CATEGORIES = ("knowledge", "jira", "attachments", "history", "code", "data", "logs", "tickets", "drafting", "files", "subcheck", "other")
 
 
@@ -14,8 +22,8 @@ def _short(text: str, n: int = 90) -> str:
 
 def describe(name: str, ti: dict, repo_paths: dict[str, str]) -> tuple[str, str] | None:
     """Return (category, text) for a tool call, or None for tool calls not worth showing."""
-    if name.startswith(ATL):
-        op = name[len(ATL):]
+    op = _atl_op(name)
+    if op is not None:
         key = ti.get("issueIdOrKey", "")
         if op == "getJiraIssue":
             return "jira", f"Read {key}"
@@ -23,6 +31,8 @@ def describe(name: str, ti: dict, repo_paths: dict[str, str]) -> tuple[str, str]
             return "jira", f"Read comments on {key}"
         if op == "searchJiraIssuesUsingJql":
             return "history", "Searched Jira: " + _short(ti.get("jql", ""), 80)
+        if op == "downloadJiraIssueAttachment":
+            return "attachments", "Fetched attachment " + str(ti.get("attachmentId", ""))
         if op in ("searchConfluence", "getConfluenceContent", "search"):
             return "history", "Searched Confluence" if op != "getConfluenceContent" else "Read a Confluence page"
         if op == "executeRead":
@@ -36,6 +46,10 @@ def describe(name: str, ti: dict, repo_paths: dict[str, str]) -> tuple[str, str]
         if op in ("atlassianUserInfo", "getAccessibleAtlassianResources", "discover"):
             return None
         return "jira", f"Jira: {op}"
+    if name == "mcp__platform__search_code":
+        return "code", "Searched code: " + _short(ti.get("pattern", ""), 60)
+    if name == "mcp__platform__list_files":
+        return "code", "Listed files: " + _short(ti.get("glob") or ti.get("path") or "all", 60)
     if name == "mcp__platform__kb_search":
         return "knowledge", "Looked up the knowledge base: " + _short(ti.get("query", ""), 60)
     if name == "mcp__platform__kb_get":
@@ -87,7 +101,7 @@ def refs(name: str, ti: dict) -> list[str]:
     """Jira keys and Kapture ticket ids a tool call reads, so saved business facts can prove their source was read."""
     import re
     out: set[str] = set()
-    if name.startswith(ATL):
+    if _atl_op(name) is not None:
         for v in (ti.get("issueIdOrKey"), (ti.get("inputs") or {}).get("issueIdOrKey")):
             if isinstance(v, str):
                 out.update(re.findall(r"\b[A-Z][A-Z0-9]{1,9}-\d{1,7}\b", v))

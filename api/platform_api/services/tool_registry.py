@@ -77,7 +77,7 @@ def to_tool(s: Settings, row: ToolRow, version: ToolVersion) -> Tool:
         attachments=bool(m.get("attachments", False)), proposals=tuple(m.get("proposals", [])),
         starter_prompts=tuple(m.get("starter_prompts", [])), model=row.default_model,
         effort=m.get("effort", "medium"), recommended_model=m.get("recommended_model", row.default_model),
-        everyone=row.everyone, knowledge=m.get("knowledge", "read"),
+        everyone=row.everyone, knowledge=m.get("knowledge", "read"), code_changes=bool(m.get("code_changes", False)),
         owner_team_id=row.owner_team_id, owner_team=row.owner_team.name if row.owner_team else "",
         status=row.status, claude_mode=row.claude_mode, has_key=bool(row.claude_key_enc),
         allowed_models=tuple(row.allowed_models or ()), per_user_cap=row.per_user_monthly_cap,

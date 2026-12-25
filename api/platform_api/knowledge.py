@@ -21,7 +21,7 @@ from xml.sax.saxutils import escape
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
-from platform_api.db import KbFact, KbLink, KbNote, RunEvent, now
+from platform_api.db import KbFact, KbLink, KbNote, RunEvent, User, now
 
 NOTE_TYPES = {"code_component", "table", "setting", "flow", "lesson", "ticket", "incident_pattern", "tenant", "domain",
               "server", "runbook", "topic", "doc"}
@@ -160,10 +160,23 @@ def _git_head(root: Path) -> str:
         return ""
 
 
+USER_SOURCES = {"user", "chat", "the user"}
+
+
+def stated_by_user(source: str) -> bool:
+    return source.strip().lower() in USER_SOURCES
+
+
 def propose(db: Session, ctx: RunCtx, *, note_type: str, note_title: str, fact: str = "", source: str = "",
-            anchor: str = "", links: list[str] | None = None, tenant: str = "", server: str = "") -> dict:
-    """Apply the save rules. Returns {"status": "saved"|"updated", "note": slug, "message": ...} or raises KbReject."""
+            anchor: str = "", links: list[str] | None = None, tenant: str = "", server: str = "",
+            confirmed_by: User | None = None) -> dict:
+    """Apply the save rules. Returns {"status": "saved"|"updated", "note": slug, "message": ...} or raises KbReject.
+    confirmed_by: the person who confirmed a fact they stated in the chat (source "user"); it is then saved as stated
+    by them instead of needing a ticket."""
     note_type, note_title, source = note_type.strip(), note_title.strip(), source.strip()
+    by_user = confirmed_by is not None and stated_by_user(source)
+    if confirmed_by is not None and by_user:
+        source = f"stated by {confirmed_by.email} in chat {ctx.conversation_id}"
     if not note_title:
         raise KbReject("note_title is required")
 
@@ -174,8 +187,8 @@ def propose(db: Session, ctx: RunCtx, *, note_type: str, note_title: str, fact: 
             raise KbReject("tenant must be the lowercase tenant code")
         if not server or (ctx.catalog and server not in ctx.catalog):
             raise KbReject("server must be a serverName from the replica catalog")
-        ref = _ticket_ref(source)
-        if ref not in conversation_refs(db, ctx.conversation_id):
+        ref = "" if by_user else _ticket_ref(source)
+        if not by_user and ref not in conversation_refs(db, ctx.conversation_id):
             raise KbReject(f"{source or 'the source'} was not read in this chat; cite the ticket that states the server")
         note = upsert_note(db, "tenant", tenant, summary=f"Tenant {tenant}")
         for old in db.scalars(select(KbFact).where(KbFact.note_id == note.id, KbFact.kind == "tenant_server",
@@ -185,12 +198,13 @@ def propose(db: Session, ctx: RunCtx, *, note_type: str, note_title: str, fact: 
                 db.flush()
                 return {"status": "unchanged", "note": note.slug, "message": f"{tenant} is already mapped to {server}"}
             old.status = "superseded"
-        db.add(KbFact(note_id=note.id, kind="tenant_server", text=f"Server: {server}", source_type=_ticket_type(ref),
-                      source_ref=source, status="active", run_id=ctx.run_id, user_id=ctx.user_id,
-                      skill_id=ctx.skill_id, verified_at=now()))
+        db.add(KbFact(note_id=note.id, kind="tenant_server", text=f"Server: {server}",
+                      source_type="user" if by_user else _ticket_type(ref), source_ref=source[:300], status="active",
+                      run_id=ctx.run_id, user_id=ctx.user_id, skill_id=ctx.skill_id, verified_at=now()))
         srv = upsert_note(db, "server", server)
         link(db, note, srv, "runs_on")
-        link(db, note, ticket_note(db, ref), "source")
+        if ref:
+            link(db, note, ticket_note(db, ref), "source")
         note.updated_at = now()
         db.flush()
         return {"status": "saved", "note": note.slug, "message": f"saved: {tenant} runs on {server}"}
@@ -223,11 +237,11 @@ def propose(db: Session, ctx: RunCtx, *, note_type: str, note_title: str, fact: 
 
     # --- business facts: must be on a ticket this chat read
     else:
-        ref = _ticket_ref(source)
-        if not ref:
+        ref = "" if by_user else _ticket_ref(source)
+        if not ref and not by_user:
             raise KbReject("business facts must cite a Jira key (CR-5840) or Kapture ticket (UC958633); "
-                           "code facts cite repo:path:line")
-        if ref not in conversation_refs(db, ctx.conversation_id):
+                           "code facts cite repo:path:line; facts the user told you cite source 'user'")
+        if ref and ref not in conversation_refs(db, ctx.conversation_id):
             raise KbReject(f"{ref} was not read in this chat; read it first so the fact is checked against the ticket")
         if note_type not in BUSINESS_NOTE_TYPES:
             raise KbReject(f"business facts go on notes of type {sorted(BUSINESS_NOTE_TYPES)}")
@@ -236,9 +250,10 @@ def propose(db: Session, ctx: RunCtx, *, note_type: str, note_title: str, fact: 
         if any(f.text == fact for f in db.scalars(select(KbFact).where(KbFact.note_id == note.id,
                                                                          KbFact.status == "active"))):
             return {"status": "unchanged", "note": note.slug, "message": "already known"}
-        db.add(KbFact(note_id=note.id, kind="business", text=fact, source_type=_ticket_type(ref), source_ref=source,
-                      status="active", run_id=ctx.run_id, user_id=ctx.user_id, skill_id=ctx.skill_id, verified_at=now()))
-        if note.type != "ticket":
+        db.add(KbFact(note_id=note.id, kind="business", text=fact, source_type="user" if by_user else _ticket_type(ref),
+                      source_ref=source[:300], status="active", run_id=ctx.run_id, user_id=ctx.user_id,
+                      skill_id=ctx.skill_id, verified_at=now()))
+        if ref and note.type != "ticket":
             link(db, note, ticket_note(db, ref), "source")
 
     for t in (links or [])[:8]:

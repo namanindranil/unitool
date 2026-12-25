@@ -25,3 +25,4 @@ def approve(pid: str, body: Approve, user: User = Depends(current_user), db: Ses
 @router.post("/{pid}/discard")
 def discard(pid: str, user: User = Depends(current_user), db: Session = Depends(get_db)) -> dict:
     return proposals.discard(db, user, pid)
+

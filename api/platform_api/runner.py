@@ -40,6 +40,9 @@ ALWAYS_BLOCKED = ["WebFetch", "WebSearch", "NotebookEdit", "ScheduleWakeup", "Cr
                   "Agent", "Task"]   # subagents start a fresh context and re-pay the whole prompt; not worth it here
 PROPOSE = "mcp__platform__propose_jira_comment"
 KB_SEARCH, KB_GET, KB_PROPOSE = "mcp__platform__kb_search", "mcp__platform__kb_get", "mcp__platform__kb_propose"
+CODE_SEARCH = ["mcp__platform__search_code", "mcp__platform__list_files"]   # read-only, inside the run's folders
+GIT_TOOLS = [f"mcp__platform__git_{op}" for op in ("start_branch", "switch_branch", "status", "diff", "commit",
+                                                   "request_push")]
 BUILDER_TOOLS = ["mcp__platform__draft_get", "mcp__platform__draft_write_file", "mcp__platform__draft_delete_file",
                  "mcp__platform__draft_update"]
 
@@ -48,7 +51,7 @@ class RunError(RuntimeError):
     pass
 
 
-PLATFORM_ATL = "mcp__atlassian__"          # Unitool's own read-only Atlassian server (isolated runs)
+PLATFORM_ATL = "mcp__atlassian__"          # Unitool's own read-only Atlassian server (every run)
 
 
 @dataclass(frozen=True)
@@ -103,7 +106,8 @@ contract wins.
 - Files: write documents (for example the CR doc) with the Write tool to ./out/<name>.md, versioned like
   CR-5840-sonic-v2.md. The user gets each file as a download card. ./out keeps files from earlier turns of this chat.
 - Reading: Jira and Confluence through the Atlassian read tools. Code: the shared platform clones listed in
-  ./input/context.md (pulled before this turn; read them with Read, Grep and Glob). {extra_reads}
+  ./input/context.md (pulled before this turn). Find code with mcp__platform__search_code (contents) and
+  mcp__platform__list_files (file names), then read it with Read. {extra_reads}
 - Shell: {shell_rule}
 - Skill files: this tool has {skill_count} skill(s), below. Each skill's relative paths resolve against its own
   folder, named in its heading.
@@ -119,8 +123,8 @@ Everything you read stays in context and is billed again on every later step, so
 - Linked or past issues: getJiraIssue with fields ["summary","status","issuetype","resolution","updated"] only.
   searchJiraIssuesUsingJql: fields ["summary","status","created","resolution"], maxResults 20 or fewer.
 - Changelog: executeRead listJiraIssueChangelogs; on a re-run read only the entries after your last comment.
-- Code: Grep first (with line numbers and a few lines of context), then Read with offset and limit around the lines you
-  need. Do not Read whole files longer than about 300 lines.
+- Code: search_code first (narrow it with path and a glob such as '*.java', and a little context), then Read with
+  offset and limit around the lines you need. Do not Read whole files longer than about 300 lines.
 - Data: connect_mysql with serverName set to the Server from intake. Do not call list_catalog_servers: the server names
   are in ./input/context.md. Counts first, narrow columns, LIMIT 50.
 - Logs: the narrowest time range and filter that answers the question; limit 200 lines unless you need more.
@@ -130,8 +134,9 @@ Everything you read stays in context and is billed again on every later step, so
   ticket, tenant, class or table names involved. A matching note can replace many file reads.
 - Notes are hints with sources. Before relying on a code fact, open its cited line (one Read with offset/limit). A fact
   marked STALE means the cited code changed: re-check and save the corrected fact.
-- When you establish something durable that a future chat would otherwise have to rediscover, save it with kb_propose,
-  one fact per call, before you finish the turn:
+- Save as you go: the moment you verify something durable that a future chat would otherwise have to rediscover, save
+  it with kb_propose, one fact per call. Do not wait to be asked. Before your final answer, check that every such fact
+  from this turn is saved, and say in one line what you saved.
   - Code facts (how a service, table, setting or flow behaves): source "uniware:<path from repo root>:<line>" plus an
     anchor (the method, class or column name on or near that line). These save automatically.
   - Business facts (what a client asked, decided or confirmed; how a ticket was resolved): only if they are written on a
@@ -139,11 +144,27 @@ Everything you read stays in context and is billed again on every later step, so
     UC958633).
   - Tenant facts: only which server a tenant is on (note_type "tenant", tenant code, server from the catalog), sourced
     from the ticket that states it.
+  - Facts the user told you in this chat (and no ticket or code line states): source "user". They are not saved at
+    once: the user sees a Save card and confirms. Use this for tenant servers, client decisions and the like.
   - Never save data rows, customer details, people's contact details, credentials or money figures.
 - Saving is cheap; do not save guesses, things you did not verify, or anything already in the note.
 
 ---
 
+"""
+
+
+CODE_CHANGES = """
+
+## Code changes (this tool may branch, edit, commit and ask to push)
+- Never edit the shared clones listed in ./input/context.md: they are read-only and shared by every chat.
+- Start with git_start_branch(repo, "cr/<CR key>-<short-name>"). It makes this chat's own working copy at
+  ./code/<repo> from the latest base branch. Edit files there with Edit and Write; search it with search_code
+  (path "./code/<repo>").
+- Keep changes small and in the codebase's own style. Check them with git_diff, then git_commit with a message that
+  says what changed and why, with the CR key. Commits are authored as the user.
+- When the branch is ready, call git_request_push once. The user sees the commits and files and approves the push;
+  nothing reaches GitHub before that. You cannot open pull requests: tell the user the branch name to open one.
 """
 
 
@@ -160,6 +181,8 @@ def build_system_prompt(skill: Skill, user_name: str, user_email: str, layout: R
              else "not available.")
     head = CONTRACT.format(user_name=user_name, user_email=user_email, extra_reads=" ".join(extra), shell_rule=shell,
                            skill_count=len(skill.skills))
+    if getattr(skill, "code_changes", False):
+        head += CODE_CHANGES
     parts = [f"# Skill: {ref.name} (folder {layout.skill_dir(ref.dir) if layout else ref.dir})\n\n{ref.entry.read_text()}"
              for ref in skill.skills]
     return head + "\n\n---\n\n".join(parts)
@@ -221,7 +244,7 @@ def write_context(workdir: Path, skill: Skill, repos: dict[str, Repo], shas: dic
 def mcp_config(skill: Skill, s: Settings, kapture_login: tuple[str, str] | None = None,
                layout: RunLayout | None = None, jira_login: tuple[str, str, str] | None = None,
                extra_servers: dict[str, dict] | None = None) -> dict:
-    """MCP servers for one run: the tool's connectors, the platform's own tools, and (isolated runs) Unitool's
+    """MCP servers for one run: the tool's connectors, the platform's own tools, and Unitool's
     read-only Atlassian server with the user's Jira login. Credentials appear only here, in a file only this run
     can read, deleted when the run ends."""
     from platform_api import connectors
@@ -265,7 +288,7 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp
             layout: RunLayout | None = None, budget_usd: float | None = None) -> list[str]:
     atl = layout.atl_prefix if layout else ATL
     py, pkg = (layout.python, layout.pkg) if layout else (s.python, str(PKG))
-    allowed = ["Edit(./out/**)", "Write(./out/**)"] + list(skill.tools)
+    allowed = ["Edit(./out/**)", "Write(./out/**)"] + list(skill.tools) + CODE_SEARCH
     if skill.atlassian_read:
         allowed += [atl + t for t in (PLATFORM_ATL_READ if atl == PLATFORM_ATL else ATL_READ)]
     if skill.attachments:
@@ -285,6 +308,10 @@ def command(skill: Skill, s: Settings, prompt: str, system_file: Path | str, mcp
         allowed += BUILDER_TOOLS
     else:
         disallowed += BUILDER_TOOLS
+    if getattr(skill, "code_changes", False):          # its own working copy only: ./code/<repo>
+        allowed += GIT_TOOLS + ["Edit(./code/**)", "Write(./code/**)"]
+    else:
+        disallowed += GIT_TOOLS
     cmd = [s.claude_bin, "-p", prompt, "--output-format", "stream-json", "--verbose", "--model", skill.model or s.model,
            "--effort", skill.effort,
            "--append-system-prompt-file", str(system_file), "--permission-mode", "dontAsk",
@@ -360,6 +387,13 @@ class TurnResult:
     error: str = ""
 
 
+def read_roots(layout: RunLayout, workdir: Path) -> str:
+    """The folders a run's code search may read, as the run sees them: its code repositories, its tool's files and
+    its chat folder."""
+    roots = [*layout.repos.values(), layout.skills_root, "/work" if layout.container else str(workdir)]
+    return os.pathsep.join(str(r) for r in roots if r)
+
+
 def snapshot(out_dir: Path) -> dict[str, float]:
     return {p.name: p.stat().st_mtime for p in out_dir.iterdir() if p.is_file()} if out_dir.exists() else {}
 
@@ -424,7 +458,9 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     if iso.notice:
         emit("notice", {"text": iso.notice})
     isolated = iso.config_dir is not None
-    layout = container_layout(s, skill) if iso.container else host_layout(s, skill, repos, platform_atlassian=isolated)
+    # Jira and Confluence are always read through Unitool's own read-only server with the person's own Jira token:
+    # runs use explicit Claude credentials, which never carry this machine's claude.ai connectors.
+    layout = container_layout(s, skill) if iso.container else host_layout(s, skill, repos, platform_atlassian=True)
     if skill.atlassian_read and layout.platform_atlassian and not jira_login:
         emit("notice", {"text": "Jira is not connected for you, so this run cannot read Jira or Confluence. Connect "
                                 "it on the Connections page."})
@@ -443,7 +479,8 @@ def run_turn(*, s: Settings, skill: Skill, repos: dict[str, Repo], workdir: Path
     argv = command(skill, s, prompt, f"{cfg_seen}/system.md", f"{cfg_seen}/mcp.json", list(layout.repos.values()),
                    iso.resume, strict_mcp=isolated, layout=layout, budget_usd=budget_usd)
     run_env = {**env(s, skill, credential, "/work/.claude" if layout.container else iso.config_dir, layout),
-               "PLATFORM_RUN_TOKEN": run_token, "PLATFORM_INTERNAL_URL": layout.internal_url}
+               "PLATFORM_RUN_TOKEN": run_token, "PLATFORM_INTERNAL_URL": layout.internal_url,
+               "PLATFORM_READ_ROOTS": read_roots(layout, workdir)}
     before = snapshot(workdir / "out")
     res = TurnResult()
     pending: dict[str, str] = {}     # tool_use id -> tool name

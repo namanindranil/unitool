@@ -422,7 +422,85 @@ function FileCard({ cid, name, size, compact }: { cid: string; name: string; siz
   );
 }
 
+/** One card per draft a run made: a Jira comment, a git push, or a fact to save. Only the chat's owner decides. */
 function ProposalCard({ p, me, onChanged }: { p: Proposal; me: Me; onChanged: () => void }) {
+  if (p.kind === "git_push") return <PushCard p={p} onChanged={onChanged} />;
+  if (p.kind === "kb_fact") return <FactCard p={p} onChanged={onChanged} />;
+  return <JiraCard p={p} me={me} onChanged={onChanged} />;
+}
+
+function useDecide(p: Proposal, onChanged: () => void) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const act = async (fn: () => Promise<unknown>) => {
+    setBusy(true); setError("");
+    try { await fn(); onChanged(); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
+  };
+  return { busy, error, approve: () => act(() => api.post(`/api/proposals/${p.id}/approve`, {})),
+           discard: () => act(() => api.post(`/api/proposals/${p.id}/discard`)) };
+}
+
+function PushCard({ p, onChanged }: { p: Proposal; onChanged: () => void }) {
+  const { busy, error, approve, discard } = useDecide(p, onChanged);
+  const branch = p.result?.branch ?? "";
+  if (p.status === "posted") {
+    return (
+      <div className="note note-success" role="status">
+        <Check color="#336918" /><span className="strong">Pushed {branch} ({(p.result?.sha ?? "").slice(0, 10)})</span>
+        <span className="grow" />
+        {p.result?.url && <a href={p.result.url} target="_blank" rel="noreferrer" className="success-link">Review changes on GitHub <External size={12} /></a>}
+      </div>
+    );
+  }
+  if (p.status === "discarded") return <div className="note note-grey" role="status">Push of {branch} discarded. Nothing left this machine.</div>;
+  return (
+    <section className="approval" aria-label={`Approval needed to push ${branch}`}>
+      <div className="approval-head">
+        <Shield color="#946500" />
+        <span className="strong">Approval needed: push {branch} to GitHub</span>
+        <span className="muted small">{p.target}, through this machine's git login</span>
+      </div>
+      <div className="approval-body">
+        <pre className="approval-preview">{p.body}</pre>
+        <span className="muted small">Pushes exactly these commits to the branch {branch}. It is never forced, and nothing else is pushed. After the push, review the full changes on GitHub, where you can open the pull request.</span>
+        {(error || p.result?.error) && <div className="note note-danger">{error || p.result?.error}</div>}
+        <div className="approval-actions">
+          <button className="btn btn-text" disabled={busy} onClick={discard}>Discard</button>
+          <button className="btn btn-primary" disabled={busy} onClick={approve}>{busy ? <Spinner /> : null} Approve and push</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function FactCard({ p, onChanged }: { p: Proposal; onChanged: () => void }) {
+  const { busy, error, approve, discard } = useDecide(p, onChanged);
+  let fact: { note_type?: string; note_title?: string; fact?: string; tenant?: string; server?: string } = {};
+  try { fact = JSON.parse(p.body); } catch { /* shown as text */ }
+  const what = fact.note_type === "tenant" ? `${fact.tenant || fact.note_title} is on ${fact.server}` : fact.fact || p.body;
+  if (p.status === "posted") return <div className="note note-success" role="status"><Check color="#336918" /><span>Saved to the knowledge base: {what}</span></div>;
+  if (p.status === "discarded") return <div className="note note-grey" role="status">Not saved: {what}</div>;
+  return (
+    <section className="approval" aria-label="Confirm a fact for the knowledge base">
+      <div className="approval-head">
+        <Shield color="#946500" />
+        <span className="strong">Save to the knowledge base?</span>
+        <span className="muted small">{fact.note_title}</span>
+      </div>
+      <div className="approval-body">
+        <p className="strong">{what}</p>
+        <span className="muted small">You told the chat this; no ticket or code states it. It is saved as stated by you, and every chat will see it.</span>
+        {error && <div className="note note-danger">{error}</div>}
+        <div className="approval-actions">
+          <button className="btn btn-text" disabled={busy} onClick={discard}>Don't save</button>
+          <button className="btn btn-primary" disabled={busy} onClick={approve}>{busy ? <Spinner /> : null} Save</button>
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function JiraCard({ p, me, onChanged }: { p: Proposal; me: Me; onChanged: () => void }) {
   const [editing, setEditing] = useState(false);
   const [body, setBody] = useState(p.body);
   const [busy, setBusy] = useState(false);

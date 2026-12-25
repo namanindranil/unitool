@@ -149,9 +149,9 @@ class RunExecutor:
         workdir = self.s.data_dir / "conversations" / conv.id
         kcred = db.get(KaptureCredential, user.id) if "kapture" in tool.mcp_servers else None
         kapture_login = (kcred.username, self.vault.open(kcred.password_enc)) if kcred else None
-        # Isolated runs read Jira and Confluence with the user's own Jira token (the claude.ai connector is not
-        # available to them). Decrypted only for runs that need it.
-        jcred = db.get(JiraCredential, user.id) if tool.atlassian_read and self.s.run_isolation != "none" else None
+        # Runs read Jira and Confluence with the person's own Jira token, through Unitool's read-only server (runs
+        # use explicit Claude credentials, which never carry a claude.ai connector). Decrypted only when needed.
+        jcred = db.get(JiraCredential, user.id) if tool.atlassian_read else None
         jira_login = (jcred.email, self.vault.open(jcred.token_enc), jcred.api_base or "") if jcred else None
         try:
             credential = claude_access.credential_for(db, self.vault, tool, user)

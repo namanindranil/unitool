@@ -2,9 +2,11 @@
 The platform reads the tool call from the run's event stream and shows an Approve card."""
 from __future__ import annotations
 
+import fnmatch
 import json
 import os
 import re
+import time
 import urllib.error
 import urllib.request
 
@@ -29,7 +31,7 @@ def propose_jira_comment(issue_key: str, body: str) -> str:
             "Do not call this again for the same comment; tell the user it is waiting for their approval.")
 
 
-def _internal(path: str, payload: dict) -> str:
+def _internal(path: str, payload: dict, refused: str = "Not saved") -> str:
     """Call the platform's internal knowledge API with this run's token (set by the runner)."""
     url = os.environ.get("PLATFORM_INTERNAL_URL", "http://127.0.0.1:8000") + path
     if not url.startswith(("http://", "https://")):
@@ -42,7 +44,7 @@ def _internal(path: str, payload: dict) -> str:
             return json.loads(r.read().decode()).get("text", "")
     except urllib.error.HTTPError as exc:
         try:
-            return "Not saved: " + json.loads(exc.read().decode()).get("detail", str(exc))
+            return f"{refused}: " + json.loads(exc.read().decode()).get("detail", str(exc))
         except Exception:  # noqa: BLE001
             return f"Knowledge base error: {exc}"
     except Exception as exc:  # noqa: BLE001
@@ -72,6 +74,170 @@ def kb_propose(note_type: str, note_title: str, fact: str = "", source: str = ""
     return _internal("/internal/kb/propose", {"note_type": note_type, "note_title": note_title, "fact": fact,
                                               "source": source, "anchor": anchor, "links": links or [],
                                               "tenant": tenant, "server": server})
+
+
+# ---------- read-only code search (Claude Code no longer has separate Grep and Glob tools) ----------
+# Plain Python, no shell: it can only read files under the folders the run lists in PLATFORM_READ_ROOTS (the tool's
+# code repositories, its own files and the chat folder), never writes, and stops at fixed limits.
+
+SKIP_DIRS = {".git", "node_modules", "target", "build", "dist", "out-tsc", "__pycache__", ".idea", ".gradle"}
+MAX_FILE_BYTES = 2_000_000
+MAX_OUTPUT_CHARS = 60_000
+TIME_BUDGET_S = 25.0
+
+
+def _roots() -> list[str]:
+    return [os.path.realpath(r) for r in os.environ.get("PLATFORM_READ_ROOTS", "").split(os.pathsep) if r]
+
+
+def _inside(real: str, roots: list[str]) -> bool:
+    return any(real == r or real.startswith(r.rstrip(os.sep) + os.sep) for r in roots)
+
+
+def _start(path: str) -> list[str] | str:
+    """The folders or file to look in: all roots, or one path inside them. A str is the reason it is refused."""
+    roots = _roots()
+    if not roots:
+        return "Code search is not available for this tool."
+    if not path:
+        return roots
+    real = os.path.realpath(path if os.path.isabs(path) else os.path.join(os.getcwd(), path))
+    if not _inside(real, roots):
+        return f"{path} is outside the folders this tool may read: {', '.join(roots)}"
+    if not os.path.exists(real):
+        return f"{path} does not exist."
+    return [real]
+
+
+def _files(starts: list[str], glob: str, roots: list[str]):
+    for start in starts:
+        if os.path.isfile(start):
+            yield start
+            continue
+        for folder, dirs, names in os.walk(start):
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            for name in sorted(names):
+                full = os.path.join(folder, name)
+                if glob and not (fnmatch.fnmatch(name, glob) or fnmatch.fnmatch(full, "*/" + glob.lstrip("/"))):
+                    continue
+                real = os.path.realpath(full)
+                if _inside(real, roots) and os.path.isfile(real):        # a link may not lead outside
+                    yield full
+
+
+@mcp.tool()
+def search_code(pattern: str, path: str = "", glob: str = "", ignore_case: bool = False, fixed_string: bool = False,
+                context: int = 0, max_results: int = 100) -> str:
+    """Search file contents in the tool's code repositories, its own files and this chat's folder (read-only).
+    pattern: a regular expression (or plain text with fixed_string=true). path: a folder or file to search in
+    (default: all of them). glob: a file name filter such as '*.java' or 'src/**/*Report*.java'. context: lines
+    around each match (0-3). Returns 'path:line: text' lines; narrow path or glob when results are cut off."""
+    starts = _start(path)
+    if isinstance(starts, str):
+        return starts
+    try:
+        rx = re.compile(re.escape(pattern) if fixed_string else pattern, re.IGNORECASE if ignore_case else 0)
+    except re.error as exc:
+        return f"Not a valid regular expression ({exc}). Pass fixed_string=true to search for plain text."
+    roots, limit, context = _roots(), max(1, min(max_results, 300)), max(0, min(context, 3))
+    out: list[str] = []
+    size = matches = files = 0
+    deadline = time.monotonic() + TIME_BUDGET_S
+    for f in _files(starts, glob, roots):
+        if time.monotonic() > deadline:
+            out.append(f"[stopped after {TIME_BUDGET_S:.0f} s: narrow path or glob]")
+            break
+        files += 1
+        try:
+            if os.path.getsize(f) > MAX_FILE_BYTES:
+                continue
+            with open(f, "rb") as fh:
+                data = fh.read()
+        except OSError:
+            continue
+        if b"\0" in data[:8192]:
+            continue                                                     # binary
+        lines = data.decode("utf-8", "replace").splitlines()
+        for i, line in enumerate(lines):
+            if not rx.search(line):
+                continue
+            matches += 1
+            lo, hi = max(0, i - context), min(len(lines), i + context + 1)
+            block = [f"{f}:{j + 1}{':' if j == i else '-'} {lines[j][:300]}" for j in range(lo, hi)]
+            if context:
+                block.append("--")
+            size += sum(len(b) + 1 for b in block)
+            out.extend(block)
+            if matches >= limit or size > MAX_OUTPUT_CHARS:
+                out.append(f"[cut off at {matches} matches: narrow path or glob, or raise max_results]")
+                return "\n".join(out)
+    if not matches:
+        return f"No matches in {files} files."
+    return "\n".join(out)
+
+
+@mcp.tool()
+def list_files(path: str = "", glob: str = "", max_results: int = 200) -> str:
+    """List files in the tool's code repositories, its own files and this chat's folder (read-only). path: a folder
+    to list (default: all of them). glob: a file name filter such as '*.java' or '**/*Report*.java'."""
+    starts = _start(path)
+    if isinstance(starts, str):
+        return starts
+    limit = max(1, min(max_results, 1000))
+    found = []
+    deadline = time.monotonic() + TIME_BUDGET_S
+    for f in _files(starts, glob, _roots()):
+        found.append(f)
+        if len(found) >= limit or time.monotonic() > deadline:
+            found.append(f"[cut off at {len(found)} files: narrow path or glob]")
+            break
+    return "\n".join(found) if found else "No files match."
+
+
+# ---------- git, for tools allowed to change code (Unitool runs the commands; pushes need the user's approval) ----------
+
+def _git(op: str, **payload) -> str:
+    return _internal(f"/internal/git/{op}", payload, refused="Git refused")
+
+
+@mcp.tool()
+def git_start_branch(repo: str, branch: str, base: str = "") -> str:
+    """Start a branch for code changes in this chat's own working copy of repo (./code/<repo>), from the latest base
+    (the repo's usual branch by default). branch must be cr/<CR key>-<short-name>, e.g. cr/CR-5968-ageing-buckets.
+    Then edit files under ./code/<repo> with Edit and Write."""
+    return _git("start", repo=repo, branch=branch, base=base)
+
+
+@mcp.tool()
+def git_switch_branch(repo: str, branch: str) -> str:
+    """Switch this chat's working copy of repo to another cr/ branch it created. Commit changes first."""
+    return _git("switch", repo=repo, branch=branch)
+
+
+@mcp.tool()
+def git_status(repo: str) -> str:
+    """The working copy's branch, its commits beyond the base, and uncommitted changes."""
+    return _git("status", repo=repo)
+
+
+@mcp.tool()
+def git_diff(repo: str, committed: bool = False) -> str:
+    """Uncommitted changes in the working copy, or (committed=true) everything on the branch since its base."""
+    return _git("diff", repo=repo, committed=committed)
+
+
+@mcp.tool()
+def git_commit(repo: str, message: str, files: list[str] | None = None) -> str:
+    """Commit changes in the working copy (all of them, or only files, paths relative to ./code/<repo>), authored as
+    the user. Write a clear message: what changed and why, with the CR key."""
+    return _git("commit", repo=repo, message=message, files=files or [])
+
+
+@mcp.tool()
+def git_request_push(repo: str) -> str:
+    """Ask the user to approve pushing the working copy's branch to GitHub. They see the commits and files and push
+    with one click. Nothing is pushed until they approve; call it once, after the last commit."""
+    return _git("request-push", repo=repo)
 
 
 # ---------- the tool builder's draft tools (allowed only in builder chats) ----------
