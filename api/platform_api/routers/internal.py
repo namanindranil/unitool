@@ -2,6 +2,8 @@
 valid only while its run is running, and never sent to a browser."""
 from __future__ import annotations
 
+import json
+
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
@@ -48,6 +50,8 @@ def get(body: KbGetIn, ctx: kb.RunCtx = Depends(run_context), db: Session = Depe
 
 @router.post("/propose")
 def propose(body: KbProposeIn, ctx: kb.RunCtx = Depends(run_context), db: Session = Depends(get_db)) -> dict:
+    if kb.stated_by_user(body.source):
+        return _ask_to_confirm(db, ctx, body)
     try:
         res = kb.propose(db, ctx, **body.model_dump())
     except kb.KbReject as exc:
@@ -60,3 +64,23 @@ def propose(body: KbProposeIn, ctx: kb.RunCtx = Depends(run_context), db: Sessio
           source=body.source[:200], run=ctx.run_id)
     db.commit()
     return {"text": res["message"], **res}
+
+
+def _ask_to_confirm(db: Session, ctx: kb.RunCtx, body: KbProposeIn) -> dict:
+    """A fact only the user stated in this chat: shown to them as a Save card; saved only if they confirm."""
+    from platform_api.db import Proposal, RunEvent
+    fact = body.model_dump()
+    title = body.note_title.strip()
+    if not title:
+        raise HTTPException(422, "note_title is required")
+    p = Proposal(conversation_id=ctx.conversation_id, run_id=ctx.run_id, user_id=ctx.user_id, kind="kb_fact",
+                 target=title[:40], body=json.dumps(fact))
+    db.add(p)
+    db.flush()
+    db.add(RunEvent(run_id=ctx.run_id, conversation_id=ctx.conversation_id, kind="proposal",
+                    payload={"id": p.id, "kind": "kb_fact", "target": p.target, "status": "pending"}))
+    audit(db, "kb_fact_proposed", user_id=ctx.user_id, skill_id=ctx.skill_id, target=title[:200], outcome="pending",
+          proposal=p.id, run=ctx.run_id)
+    db.commit()
+    return {"text": "Waiting for the user to confirm this fact with the Save card in the chat; it is not saved yet. "
+                    "Do not propose it again.", "status": "pending"}

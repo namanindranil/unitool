@@ -97,7 +97,7 @@ def manifest_of(tool: Tool) -> dict[str, Any]:
             "mcp_tools": list(tool.mcp_tools), "atlassian_read": tool.atlassian_read,
             "attachments": tool.attachments, "proposals": list(tool.proposals), "knowledge": tool.knowledge,
             "effort": tool.effort, "starter_prompts": list(tool.starter_prompts),
-            "recommended_model": tool.recommended_model}
+            "recommended_model": tool.recommended_model, "code_changes": tool.code_changes}
 
 
 def import_if_empty(db: Session, s: Settings) -> int:
@@ -215,12 +215,13 @@ def publish_from_files(db: Session, s: Settings, tool_id: str) -> int | None:
 
 
 MANIFEST_KEYS = ("skills", "repos", "mcp_servers", "mcp_tools", "atlassian_read", "attachments", "proposals",
-                 "knowledge", "effort", "starter_prompts", "recommended_model")
+                 "knowledge", "effort", "starter_prompts", "recommended_model", "code_changes")
 
 
 def _same(a: dict[str, Any], b: dict[str, Any]) -> bool:
     """Same tool content. Builder drafts also carry name, mark and description, which live on the tool itself."""
-    return all(a.get(k) == b.get(k) for k in MANIFEST_KEYS)
+    defaults: dict[str, Any] = {"code_changes": False}
+    return all(a.get(k, defaults.get(k)) == b.get(k, defaults.get(k)) for k in MANIFEST_KEYS)
 
 
 @dataclass
@@ -243,6 +244,7 @@ def _same_doc(existing: Any, doc: dict[str, Any], s: Settings) -> bool:
                                      "mcp_tools", "attachments", "proposals", "starter_prompts")}
         out["atlassian_read"] = bool(m.get("atlassian_read", False))
         out["knowledge"] = m.get("knowledge", "readwrite")
+        out["code_changes"] = bool(m.get("code_changes", False))
         out["recommended_model"] = m.get("recommended_model", m.get("model"))
         out["skills"] = [(x["name"], subst(x["path"], s).rstrip("/")) for x in m.get("skills", [])]
         out["files_dir"] = subst(m["files_dir"], s).rstrip("/") if m.get("files_dir") else None
@@ -301,6 +303,7 @@ def export_to_files(db: Session, s: Settings, tool_id: str, prune: bool = False)
         "mcp_tools": list(m.get("mcp_tools", [])), "atlassian_read": bool(m.get("atlassian_read", False)),
         "attachments": bool(m.get("attachments", False)), "proposals": list(m.get("proposals", [])),
         "starter_prompts": list(m.get("starter_prompts", [])),
+        **({"code_changes": True} if m.get("code_changes") else {}),
     }
     header = (f"# Exported from Unitool: {row.name}, version {v.number}, owned by "
               f"{row.owner_team.name if row.owner_team else '?'}.\n"

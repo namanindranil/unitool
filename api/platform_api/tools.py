@@ -56,7 +56,8 @@ class Tool:
     effort: str = "medium"
     recommended_model: str = ""
     everyone: bool = False          # available to every signed-in user
-    knowledge: str = "readwrite"    # readwrite | read
+    knowledge: str = "readwrite"    # readwrite | read | none
+    code_changes: bool = False      # may branch, edit, commit and (with approval) push in its own working copy
     # From the database (phase 2): ownership, Claude access, models, caps and the version that runs
     owner_team_id: int = 0
     owner_team: str = ""
@@ -136,5 +137,6 @@ def load_tools(s: Settings) -> dict[str, Tool]:
             model=m.get("model", s.model), effort=m.get("effort", "medium"),
             recommended_model=m.get("recommended_model", m.get("model", s.model)),
             everyone=bool(m.get("everyone", False)), knowledge=m.get("knowledge", "readwrite"),
+            code_changes=bool(m.get("code_changes", False)),
         )
     return out

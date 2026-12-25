@@ -19,6 +19,7 @@ mcp_tools:                    # exact MCP tool names this tool may call
   - mcp__mysql-agent__switch_connection
   - mcp__mysql-agent__disconnect_connection
 atlassian_read: true
+code_changes: true            # may branch, edit, commit and (after the user approves) push, in its own working copy
 attachments: true                    # allow the Jira attachment download + converter commands
 proposals: [jira_comment]
 starter_prompts:

@@ -97,3 +97,27 @@ def test_a_rejected_login_is_reported_and_recorded(client_for, monkeypatch):
 
 def test_test_token_constant_is_a_login_token():
     assert TEST_USER_TOKEN.startswith("sk-ant-oat")
+
+
+def test_jira_reads_go_through_unitools_server_with_the_persons_jira_token(client_for, env):
+    """Runs use an explicit Claude token, which never carries this machine's claude.ai connectors, so Jira and
+    Confluence are read through Unitool's own read-only server with the person's Jira token, isolated or not."""
+    from platform_api.config import get_settings
+    from platform_api.db import JiraCredential, SessionLocal, now
+    from platform_api.security import Vault
+    from tests.conftest import wait_run
+    assert get_settings().run_isolation == "none"
+    boss = client_for("boss@unicommerce.com")
+    c = client_for(f"jira-{uuid.uuid4().hex[:6]}@unicommerce.com")
+    _into_tech(boss, c)
+    vault = Vault.from_settings(get_settings())
+    with SessionLocal() as db:
+        db.add(JiraCredential(user_id=_uid(c), email="me@unicommerce.com", token_enc=vault.seal("jira-token-xyz"),
+                              account_id="acc", display_name="Me", verified_at=now(), api_base=""))
+        db.commit()
+    cid = c.post("/api/conversations", json={"skillId": "sonic", "text": "Run on CR-5968"}).json()["id"]
+    assert wait_run(c, cid)["runs"][-1]["status"] == "done"
+    ran = _last_run_env(env)
+    allowed = ran["argv"][ran["argv"].index("--allowedTools") + 1]
+    assert "atlassian" in ran["servers"]
+    assert "mcp__atlassian__getJiraIssue" in allowed and "mcp__claude_ai_Atlassian_MCP__" not in allowed
